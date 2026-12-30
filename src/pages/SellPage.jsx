@@ -1,27 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { sellRates, typeFactors } from "../data/sell.js";
-import { calculateProperty } from "../services/calculationService.js";
+import { propertyTypes, sellLocations } from "../data/sell.js";
+import { getPropertyValuation } from "../services/calculationService.js";
+import { formatRupeeAmount } from "../utils/format.js";
 
 export default function SellPage() {
   const [valuation, setValuation] = useState({ location: "Kokapet", type: "Apartment", area: 1650, age: "new", propertyPrice: "" });
-  const [calculation, setCalculation] = useState(null);
+  const [valuationResult, setValuationResult] = useState(null);
   const [isCalculating, setIsCalculating] = useState(false);
   const [calculationError, setCalculationError] = useState("");
   const calculationRequestId = useRef(0);
-  const hasInitializedValuation = useRef(false);
   const [listings, setListings] = useState([]);
   const [sellStatus, setSellStatus] = useState("");
   const [isSubmittingListing, setIsSubmittingListing] = useState(false);
   const [photoHint, setPhotoHint] = useState("Up to 8 images.");
   const [photoError, setPhotoError] = useState(false);
-
-  function formatIndianAmount(value) {
-    if (value === null || value === undefined || value === "") return "—";
-    const amount = Number(value);
-    return Number.isFinite(amount)
-      ? `₹${amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
-      : "—";
-  }
 
   function setValuationField(field, value) {
     setValuation(previous => ({ ...previous, [field]: value }));
@@ -31,16 +23,15 @@ export default function SellPage() {
     const requestId = ++calculationRequestId.current;
     setIsCalculating(true);
     setCalculationError("");
-    setCalculation(null);
-    const { propertyPrice: price, area, location, type } = valuation;
+    setValuationResult(null);
+    const { area, location, type } = valuation;
     try {
-      const result = await calculateProperty({
-        property_price: Number(price),
+      const result = await getPropertyValuation({
         area_sqft: Number(area),
         location,
         type
       });
-      if (requestId === calculationRequestId.current) setCalculation(result);
+      if (requestId === calculationRequestId.current) setValuationResult(result);
     } catch {
       if (requestId === calculationRequestId.current) {
         setCalculationError("Server not reachable. Please try again.");
@@ -51,12 +42,8 @@ export default function SellPage() {
   }
 
   useEffect(() => {
-    if (!hasInitializedValuation.current) {
-      hasInitializedValuation.current = true;
-      return;
-    }
     handleCalculateProperty();
-  }, [valuation.propertyPrice, valuation.area, valuation.location, valuation.type]);
+  }, [valuation.area, valuation.location, valuation.type]);
 
   function handlePhotoChange(event) {
     const files = event.target.files;
@@ -113,11 +100,9 @@ export default function SellPage() {
       <section className="unified-sell-preview" aria-live="polite">
         <div><p className="eyebrow">VALUATION PREVIEW</p><h3>What is your property worth?</h3><p>Updates automatically as you change the property details.</p></div>
         <div className="valuation-result">
-          <span>BACKEND VALUATION</span>
-          <strong>{calculation ? formatIndianAmount(calculation.total_price) : "—"}</strong>
-          {calculation && <em>Approx. {formatIndianAmount(calculation.price_per_sqft)} per sq ft</em>}
-          {calculation && <em>Stamp duty: {formatIndianAmount(calculation.stamp_duty)} · Registration: {formatIndianAmount(calculation.registration)}</em>}
-          {calculation && <em>Grand total: {formatIndianAmount(calculation.grand_total)}</em>}
+          <span>ESTIMATED VALUE RANGE</span>
+          <strong>{valuationResult ? `${formatRupeeAmount(valuationResult.value_low)} – ${formatRupeeAmount(valuationResult.value_high)}` : "—"}</strong>
+          {valuationResult && <em>Approx. {formatRupeeAmount(valuationResult.price_per_sqft)} per sq ft</em>}
           {calculationError && <em className="error">{calculationError}</em>}
           <small>Illustration based on backend service data, not a formal valuation or offer. An advisor will confirm a real figure after reviewing your documents.</small>
         </div>
@@ -126,8 +111,8 @@ export default function SellPage() {
       <section className="unified-sell-section">
         <div className="unified-sell-heading"><p className="eyebrow">PROPERTY DETAILS</p><h3>Tell us about your property</h3><p>Enter the details below to preview your illustrative valuation.</p></div>
         <div className="unified-sell-fields">
-          <label>LOCATION<select name="location" value={valuation.location} onChange={event => setValuationField("location", event.target.value)}>{Object.keys(sellRates).map(name => <option key={name}>{name}</option>)}</select></label>
-          <label>PROPERTY TYPE<select name="type" value={valuation.type} onChange={event => setValuationField("type", event.target.value)}>{Object.keys(typeFactors).map(name => <option key={name}>{name}</option>)}</select></label>
+          <label>LOCATION<select name="location" value={valuation.location} onChange={event => setValuationField("location", event.target.value)}>{sellLocations.map(name => <option key={name}>{name}</option>)}</select></label>
+          <label>PROPERTY TYPE<select name="type" value={valuation.type} onChange={event => setValuationField("type", event.target.value)}>{propertyTypes.map(name => <option key={name}>{name}</option>)}</select></label>
           <label>AREA (SQ FT)<input required name="area" type="number" value={valuation.area} min="200" max="50000" step="50" onChange={event => setValuationField("area", event.target.value)} /></label>
           <label>PROPERTY AGE<select name="age" value={valuation.age} onChange={event => setValuationField("age", event.target.value)}><option value="new">New / under construction</option><option value="1to5">1–5 years</option><option value="5to10">5–10 years</option><option value="10plus">10+ years</option></select></label>
           <label>EXPECTED PRICE (₹)<input required name="price" type="number" min="100000" step="100000" value={valuation.propertyPrice} onChange={event => setValuationField("propertyPrice", event.target.value)} placeholder="e.g. 15000000" /></label>

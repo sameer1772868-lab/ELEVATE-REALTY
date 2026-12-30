@@ -169,9 +169,16 @@ def require_admin(user=Depends(get_current_user)):
 
 class CalculationRequest(BaseModel):
     property_price: float = Field(gt=0)
-    area_sqft: float = Field(gt=0)
+    area_sqft: Optional[float] = Field(default=None, gt=0)
     location: str
     type: str
+    years: int = Field(default=5, gt=0)
+
+
+class ValuationRequest(BaseModel):
+    location: str = Field(min_length=1)
+    type: str = Field(min_length=1)
+    area_sqft: float = Field(gt=0)
 
 
 class LoginRequest(BaseModel):
@@ -205,6 +212,30 @@ LOCATION_GROWTH = {
     "gachibowli": 4.9,
     "kondapur": 4.7,
 }
+
+LOCATION_PRICE_PER_SQFT = {
+    "kokapet": 9500,
+    "financial district": 9000,
+    "narsingi": 8500,
+    "tellapur": 7500,
+    "hitec city": 10000,
+    "gachibowli": 9200,
+    "kondapur": 8800,
+}
+
+
+async def get_annual_growth_percent(location: str) -> float:
+    forecast = None
+    if mongo_available:
+        forecast = await database["area_forecasts"].find_one(
+            {"area": escaped_area_regex(location)}
+        )
+
+    return (
+        float(forecast["growth_percent"])
+        if forecast and forecast.get("growth_percent") is not None
+        else float(LOCATION_GROWTH.get(location.strip().lower(), 4.5))
+    )
 
 
 @app.get("/")
@@ -259,12 +290,24 @@ async def get_me(user=Depends(get_current_user)):
 
 
 @app.post("/api/calculate")
-def calculate(request: CalculationRequest):
+async def calculate(request: CalculationRequest):
     total_price = round(request.property_price, 2)
-    price_per_sqft = round(total_price / request.area_sqft, 2)
+    price_per_sqft = (
+        round(total_price / request.area_sqft, 2)
+        if request.area_sqft
+        else None
+    )
     stamp_duty = round(total_price * 0.06, 2)
     registration = round(total_price * 0.01, 2)
     grand_total = round(total_price + stamp_duty + registration, 2)
+    annual_growth_percent = round(
+        await get_annual_growth_percent(request.location), 2
+    )
+    years = request.years
+    likely_value = total_price * (1 + annual_growth_percent / 100) ** years
+    value_low = total_price * (1 + (annual_growth_percent - 2) / 100) ** years
+    value_high = total_price * (1 + (annual_growth_percent + 2) / 100) ** years
+    monthly_rent = total_price * 0.03 / 12
 
     return {
         "total_price": total_price,
@@ -272,23 +315,56 @@ def calculate(request: CalculationRequest):
         "stamp_duty": stamp_duty,
         "registration": registration,
         "grand_total": grand_total,
+        "years": years,
+        "annual_growth_percent": annual_growth_percent,
+        "likely_value": round(likely_value, 2),
+        "value_low": round(value_low, 2),
+        "value_high": round(value_high, 2),
+        "monthly_rent": round(monthly_rent, 2),
+        "rental_yield_percent": 3.0,
+        "value_plus_rent": round(likely_value + monthly_rent * 12 * years, 2),
+        "growth_amount": round(likely_value - total_price, 2),
+        "forecast_percent": round((likely_value / total_price - 1) * 100, 2),
+        "growth_1yr": round(annual_growth_percent, 2),
+        "growth_3yr": round(((1 + annual_growth_percent / 100) ** 3 - 1) * 100, 2),
+        "growth_5yr": round(((1 + annual_growth_percent / 100) ** 5 - 1) * 100, 2),
+    }
+
+
+@app.post("/api/valuation")
+async def valuation(request: ValuationRequest):
+    location = request.location.strip()
+    price_per_sqft = None
+    if mongo_available:
+        latest_market_feed = await database["market_feed"].find_one(
+            {"area": escaped_area_regex(location)},
+            sort=[("date", -1)],
+        )
+        if latest_market_feed and latest_market_feed.get("price_per_sqft") is not None:
+            price_per_sqft = float(latest_market_feed["price_per_sqft"])
+
+    if price_per_sqft is None:
+        price_per_sqft = float(LOCATION_PRICE_PER_SQFT.get(location.lower(), 8000))
+
+    estimated_value = price_per_sqft * request.area_sqft
+    annual_growth_percent = round(await get_annual_growth_percent(location), 2)
+
+    return {
+        "estimated_value": round(estimated_value, 2),
+        "value_low": round(estimated_value * 0.94, 2),
+        "value_high": round(estimated_value * 1.06, 2),
+        "price_per_sqft": round(price_per_sqft, 2),
+        "annual_growth_percent": annual_growth_percent,
+        "value_1yr": round(estimated_value * (1 + annual_growth_percent / 100), 2),
+        "value_3yr": round(estimated_value * (1 + annual_growth_percent / 100) ** 3, 2),
+        "value_5yr": round(estimated_value * (1 + annual_growth_percent / 100) ** 5, 2),
     }
 
 
 @app.get("/api/growth-forecast")
 async def growth_forecast(location: str = Query(..., min_length=1)):
     location = location.strip()
-    forecast = None
-    if mongo_available:
-        forecast = await database["area_forecasts"].find_one(
-            {"area": escaped_area_regex(location)}
-        )
-
-    annual_growth = (
-        float(forecast["growth_percent"])
-        if forecast and forecast.get("growth_percent") is not None
-        else float(LOCATION_GROWTH.get(location.lower(), 4.5))
-    )
+    annual_growth = await get_annual_growth_percent(location)
 
     return {
         "annual_growth_percent": round(annual_growth, 2),

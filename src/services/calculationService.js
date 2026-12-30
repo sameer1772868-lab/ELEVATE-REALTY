@@ -41,3 +41,11 @@ export async function getGrowthForecast(location) {
     "Growth forecast API"
   );
 }
+
+export async function getPropertyValuation(payload) {
+  return fetchApiResponse(`${API_BASE}/api/valuation`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  }, "Valuation API");
+}

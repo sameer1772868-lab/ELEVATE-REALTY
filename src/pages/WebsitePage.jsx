@@ -6,8 +6,8 @@ import SearchBar from "../components/common/SearchBar.jsx";
 import ContactForm from "../components/forms/ContactForm.jsx";
 import PropertyGrid from "../components/property/PropertyGrid.jsx";
 import { contactPhone, contactPhoneDisplay, contactWebsite, propertySlides, whatsappUrl } from "../utils/constants.js";
-import { formatPrice } from "../utils/format.js";
-import { getGrowthForecast } from "../services/calculationService.js";
+import { formatPrice, formatRupeeAmount } from "../utils/format.js";
+import { calculateProperty, getGrowthForecast } from "../services/calculationService.js";
 import SellPage from "./SellPage.jsx";
 
 const DashboardPortal = lazy(() => import("./DashboardPortal.jsx"));
@@ -35,10 +35,6 @@ const heroSlides = [
   "https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=2000&q=85",
   "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=2000&q=85"
 ];
-function formatCurrency(value) {
-  return `₹${Math.round(value).toLocaleString("en-IN")}`;
-}
-
 function navigateToSection(sectionId, navigate) {
   const section = document.getElementById(sectionId);
   if (section) {
@@ -241,10 +237,10 @@ function PropertyDetailPage({ property, onProperty, savedProperties, onSave }) {
               </div>
               <div className="property-emi-result">
                 <span>ESTIMATED MONTHLY EMI</span>
-                <strong>{formatCurrency(monthlyEmi)}</strong>
-                <div><span>Principal</span><strong>{formatCurrency(loanAmount)}</strong></div>
-                <div><span>Total interest</span><strong>{formatCurrency(totalInterest)}</strong></div>
-                <div><span>Total repayment</span><strong>{formatCurrency(totalPayment)}</strong></div>
+                <strong>{formatRupeeAmount(monthlyEmi)}</strong>
+                <div><span>Principal</span><strong>{formatRupeeAmount(loanAmount)}</strong></div>
+                <div><span>Total interest</span><strong>{formatRupeeAmount(totalInterest)}</strong></div>
+                <div><span>Total repayment</span><strong>{formatRupeeAmount(totalPayment)}</strong></div>
               </div>
             </div>
             <p className="property-emi-disclaimer">Illustrative estimate based on the entered rate and tenure. Actual lender rates, fees, insurance and eligibility may change your EMI.</p>
@@ -350,6 +346,7 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
   const [growthForecast, setGrowthForecast] = useState(null);
   const [growthForecastLoading, setGrowthForecastLoading] = useState(false);
   const [growthForecastError, setGrowthForecastError] = useState("");
+  const forecastRequestId = useRef(0);
   const [investmentType, setInvestmentType] = useState("Apartment");
   const [heroIndex, setHeroIndex] = useState(0);
   const storyVideoRef = useRef(null);
@@ -361,8 +358,6 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
       (submittedFilters.budget === "all" || (submittedFilters.budget === "under1" && property.value < 1) || (submittedFilters.budget === "1to2" && property.value >= 1 && property.value <= 2) || (submittedFilters.budget === "above2" && property.value > 2))
     )
     : featured;
-  const rentalYield = investmentType === "Plot" ? 0 : investmentType === "Commercial" ? 0.065 : 0.03;
-  const monthlyRent = investmentAmount * rentalYield / 12;
   const forecastGraphData = growthForecast ? [
     { years: 1, growth: growthForecast.growth_1yr },
     { years: 3, growth: growthForecast.growth_3yr },
@@ -384,21 +379,32 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
   const formatForecastAxisPrice = value => `${Number(value).toFixed(1)}%`;
 
   async function calculateGrowthForecast() {
+    const requestId = ++forecastRequestId.current;
     setGrowthForecastLoading(true);
     setGrowthForecastError("");
     setGrowthForecast(null);
     try {
-      setGrowthForecast(await getGrowthForecast(investmentLocation));
-      setForecastAnimationKey(previous => previous + 1);
-    } catch (error) {
-      setGrowthForecastError(error?.message || "Server not reachable. Please try again.");
+      const result = await calculateProperty({
+        property_price: Number(investmentAmount),
+        location: investmentLocation,
+        type: investmentType,
+        years: Number(forecastYears)
+      });
+      if (requestId === forecastRequestId.current) {
+        setGrowthForecast(result);
+        setForecastAnimationKey(previous => previous + 1);
+      }
+    } catch {
+      if (requestId === forecastRequestId.current) {
+        setGrowthForecastError("Server not reachable. Please try again.");
+      }
     } finally {
-      setGrowthForecastLoading(false);
+      if (requestId === forecastRequestId.current) setGrowthForecastLoading(false);
     }
   }
   useEffect(() => {
     calculateGrowthForecast();
-  }, [investmentLocation]);
+  }, [investmentLocation, investmentAmount, investmentType, forecastYears]);
   useEffect(() => {
     const timer = window.setInterval(() => {
       setHeroIndex(previous => (previous + 1) % heroSlides.length);
@@ -528,7 +534,7 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
           <label htmlFor="investmentAmount">PROPERTY VALUE<div className="forecast-input"><span>₹</span><input id="investmentAmount" type="number" value={investmentAmount} min="100000" max="1000000000" step="500000" onChange={event => setInvestmentAmount(Number(event.target.value))} /></div><input className="forecast-amount-slider" aria-label="Adjust property value" type="range" min="100000" max="1000000000" step="500000" value={Math.min(Math.max(investmentAmount, 100000), 1000000000)} onChange={event => setInvestmentAmount(Number(event.target.value))} /><span className="forecast-range-labels"><small>₹1 L</small><small>₹100 Cr</small></span></label>
           <label htmlFor="investmentLocation">LOCALITY<select id="investmentLocation" value={investmentLocation} onChange={event => setInvestmentLocation(event.target.value)}>{["Kokapet", "Financial District", "Kondapur", "Narsingi", "Tellapur", "Hitec City", "Gachibowli"].map(name => <option key={name}>{name}</option>)}</select></label>
           <label htmlFor="investmentType">PROPERTY TYPE<select id="investmentType" value={investmentType} onChange={event => setInvestmentType(event.target.value)}>{["Apartment", "Villa", "Plot", "Commercial"].map(name => <option key={name}>{name}</option>)}</select></label>
-          <label className="forecast-years-label">YEARS<div className="forecast-years">{[1, 3, 5].map(year => <button type="button" className={forecastYears === year ? "active" : ""} key={year} onClick={() => { setForecastYears(year); setCustomForecastYear(""); setForecastAnimationKey(previous => previous + 1); }}>{year}</button>)}</div></label>
+          <label className="forecast-years-label">YEARS<div className="forecast-years">{[3, 5, 7, 10, 15, 20].map(year => <button type="button" className={forecastYears === year ? "active" : ""} key={year} onClick={() => { setForecastYears(year); setCustomForecastYear(""); setForecastAnimationKey(previous => previous + 1); }}>{year}</button>)}</div></label>
           <label htmlFor="customForecastYear">CUSTOM YEARS<input id="customForecastYear" type="number" min="1" max="40" step="1" value={customForecastYear} placeholder="Enter years (1-40)" onChange={event => { setCustomForecastYear(event.target.value); const year = Number(event.target.value); if (year > 0) setForecastYears(year); }} /></label>
           <button className="btn btn-light forecast-full-report" type="button" onClick={calculateGrowthForecast} disabled={growthForecastLoading}>{growthForecastLoading ? "Calculating..." : "Calculate"}</button>
         </aside>
@@ -536,17 +542,18 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
           <div className="forecast-summary-card">
             <div className="forecast-summary-top">
               <div className="forecast-summary-primary">
-                <span className="forecast-summary-label">Growth forecast in {forecastYears} {forecastYears === 1 ? "year" : "years"} · Medium confidence</span>
-                <strong key={forecastAnimationKey} className="forecast-summary-value">{growthForecast ? `${forecastYears === 1 ? growthForecast.growth_1yr : forecastYears === 3 ? growthForecast.growth_3yr : growthForecast.growth_5yr}%` : "—"}</strong>
+                <span className="forecast-summary-label">Likely value in {forecastYears} years · Medium confidence</span>
+                <strong key={forecastAnimationKey} className="forecast-summary-value">{growthForecast ? formatRupeeAmount(growthForecast.likely_value) : "—"}</strong>
+                {growthForecast && <p>Likely range {formatRupeeAmount(growthForecast.value_low)} to {formatRupeeAmount(growthForecast.value_high)}, from {formatRupeeAmount(investmentAmount)} today</p>}
                 {growthForecastError && <p className="forecast-summary-highlight" role="alert">{growthForecastError}</p>}
-                {growthForecast && <p>Annual growth: <span className="forecast-summary-highlight">{Number(growthForecast.annual_growth_percent).toFixed(2)}%</span> · <span className="forecast-summary-highlight">{investmentLocation}</span></p>}
+                {growthForecast && <p>Annual growth: <span className="forecast-summary-highlight">{Number(growthForecast.annual_growth_percent).toFixed(2)}%</span> · Forecast: <span className="forecast-summary-highlight">{Number(growthForecast.forecast_percent).toFixed(2)}%</span> · <span className="forecast-summary-highlight">{investmentLocation}</span></p>}
               </div>
               <a className="btn btn-light forecast-advisor-link" href={`https://wa.me/${contactPhone}?text=${encodeURIComponent(`Hello Elevate Realty, please share guidance for a ${investmentType} investment in ${investmentLocation} over ${forecastYears} years.`)}`} target="_blank" rel="noreferrer">Talk to an advisor</a>
             </div>
             <div className="forecast-summary-metrics">
-              <div><span>Monthly rent</span><strong>{formatCurrency(monthlyRent)}</strong></div>
-              <div><span>Rental yield</span><strong>{rentalYield ? `${(rentalYield * 100).toFixed(1)}%` : "N/A"}</strong></div>
-              <div><span>Forecast horizon</span><strong>{forecastYears} {forecastYears === 1 ? "year" : "years"}</strong></div>
+              <div><span>Monthly rent</span><strong>{growthForecast ? formatRupeeAmount(growthForecast.monthly_rent) : "—"}</strong></div>
+              <div><span>Rental yield</span><strong>{growthForecast ? `${growthForecast.rental_yield_percent}%` : "—"}</strong></div>
+              <div><span>Value plus {forecastYears} years' rent</span><strong>{growthForecast ? formatRupeeAmount(growthForecast.value_plus_rent) : "—"}</strong></div>
             </div>
           </div>
           <section className="forecast-scenario-chart" aria-labelledby="scenario-chart-heading">
