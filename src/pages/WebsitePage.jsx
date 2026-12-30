@@ -683,7 +683,7 @@ function ListingsPage({ page, properties, propertiesLoading, propertiesError, on
         : propertiesError
           ? <p className="filter-message error" role="alert">{propertiesError}</p>
           : <PropertyGrid properties={visible} onDetails={onProperty} savedProperties={savedProperties} onSave={onSave} showAll showSpecs={false} />}
-      {!propertiesLoading && !propertiesError && <p className="filter-message" aria-live="polite">{visible.length ? `${visible.length} ${isRent ? "rental " : ""}properties shown.` : "No properties found"}</p>}
+      {!propertiesLoading && !propertiesError && !visible.length && <p className="filter-message" aria-live="polite">No properties found</p>}
     </section>
   </>;
 }
