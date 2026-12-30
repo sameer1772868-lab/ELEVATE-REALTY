@@ -485,7 +485,7 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
       (budget === "all" || (budget === "under1" && property.value < 1) || (budget === "1to2" && property.value >= 1 && property.value <= 2) || (budget === "above2" && property.value > 2))
     );
     setSubmittedFilters({ location, type, budget });
-    setFilterMessage(matches.length ? `${matches.length} matching featured ${searchMode.toLowerCase()} listing(s) shown.` : "No featured properties match these filters. Try a wider search.");
+    setFilterMessage(matches.length ? "" : "No featured properties match these filters. Try a wider search.");
     document.getElementById("buy").scrollIntoView({ behavior: "smooth" });
   }
 
