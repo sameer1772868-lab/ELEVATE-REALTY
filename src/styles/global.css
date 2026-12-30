@@ -476,18 +476,7 @@ body{background:#f5f9f8}
 @keyframes forecast-range-appear{from{opacity:0}to{opacity:1}}
 @keyframes forecast-line-draw{to{stroke-dashoffset:0}}
 @keyframes forecast-point-appear{from{opacity:0;transform:scale(.3)}to{opacity:1;transform:scale(1)}}
-.forecast-drivers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:28px}
-.forecast-drivers>.eyebrow{grid-column:1/-1;margin:0;color:var(--brand-green);font-size:16px;letter-spacing:.08em}
-.forecast-drivers>a,.forecast-drivers>article{display:flex;flex-direction:column;gap:8px;padding:22px;border:1px solid #e8ebe5;border-radius:18px;background:#fff;color:#26372b}
-.forecast-drivers strong{color:#26372b;font-size:16px}
-.forecast-drivers>article:nth-of-type(odd) strong{color:var(--brand-green)}
-.forecast-drivers>article:nth-of-type(even) strong{color:var(--brand-teal)}
-.forecast-drivers span{color:#687269;font-size:14px;line-height:1.5}
-.forecast-drivers small{color:#747e74;font-size:11px}
-.forecast-drivers small a{color:inherit}
-.forecast-driver-empty{grid-column:1/-1;color:#687269;font-size:14px}
 .forecast-disclaimer{max-width:1140px;margin:16px 0 0;color:#666;font-size:14px!important;line-height:1.5!important;font-weight:400}
-.growth-followup{width:100%;margin:0 auto;padding:28px 0 8px}
 .photo-seven{background-image:url("https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=900&q=80")}
 .photo-eight{background-image:url("https://images.unsplash.com/photo-1600566753190-17f0baa2a6c3?auto=format&fit=crop&w=900&q=80")}
 .photo-nine{background-image:url("https://images.unsplash.com/photo-1600573472591-ee6b68d14c68?auto=format&fit=crop&w=900&q=80")}
@@ -495,7 +484,6 @@ body{background:#f5f9f8}
 @media(max-width:900px){
   .header-contact{display:none}
   .growth-section{padding:42px 24px}
-  .forecast-drivers{grid-template-columns:1fr}
 }
 @media(max-width:767px){
   .forecast-layout{grid-template-columns:minmax(0,1fr)}
@@ -508,7 +496,6 @@ body{background:#f5f9f8}
   .forecast-main-column{gap:16px}
   .forecast-scenario-chart{padding:20px 16px}
   .forecast-scenario-chart svg{height:240px}
-  .growth-followup{padding-top:24px}
 }
 @media(max-width:600px){
   .growth-report-heading h2{font-size:30px}
@@ -541,7 +528,6 @@ li,
 .service-card-copy p,
 .package li,
 .packages-section .section-side-copy,
-.forecast-drivers span,
 .nri-content>p:not(.eyebrow),
 .about-section>div:last-child>p:not(.eyebrow),
 .contact-copy>p:not(.eyebrow){
@@ -555,7 +541,6 @@ li,
   li,
   .package li,
   .packages-section .section-side-copy,
-  .forecast-drivers span,
   .footer-links p,
   .footer-news p,
   .section-side-copy,

@@ -778,19 +778,7 @@ function HomePage({
           </section> : <p className="filter-message" role="status">{growthForecast?.available === false ? "Forecast hidden while locality data is being updated." : "The illustrative forecast graph will appear when data is available."}</p>}
         </div>
       </div>
-      <div className="growth-followup">
-        <div className="forecast-drivers">
-          <p className="eyebrow">WHY THIS FORECAST</p>
-          {growthForecast?.available && growthForecast.drivers?.length
-            ? growthForecast.drivers.map(driver => <article key={`${driver.title}-${driver.expected_year}`}>
-              <strong>{driver.title}{driver.is_illustrative ? " · Illustrative input" : ""}</strong>
-              <span>Expected {driver.expected_year} · {driver.uplift_percent >= 0 ? "+" : ""}{Number(driver.uplift_percent).toFixed(2)}%/yr</span>
-              <small>{driver.source_url ? <a href={driver.source_url} target="_blank" rel="noreferrer">{driver.source_name}</a> : driver.source_name}{driver.source_date ? ` · ${driver.source_date}` : ""}</small>
-            </article>)
-            : <p className="forecast-driver-empty">Locality drivers are being updated by our research team.</p>}
-        </div>
-        <p className="forecast-disclaimer">Estimates are based on past price trends, announced infrastructure and market data as of {forecastDate}. They are illustrative, not a guarantee of future value or returns. Property prices can fall as well as rise. Please consult an advisor and verify independently before investing. Elevate Realty, TG RERA Reg. No. [number].</p>
-      </div>
+      <p className="forecast-disclaimer">Estimates are based on past price trends, announced infrastructure and market data as of {forecastDate}. They are illustrative, not a guarantee of future value or returns. Property prices can fall as well as rise. Please consult an advisor and verify independently before investing. Elevate Realty, TG RERA Reg. No. [number].</p>
     </section>
 
     <section className="section packages-section" id="management-packages">
