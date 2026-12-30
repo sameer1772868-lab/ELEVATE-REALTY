@@ -62,7 +62,7 @@ function queryString(filters) {
 }
 
 export const propertyService = {
-  getProperties: filters => apiRequest(`/properties${queryString(filters)}`),
+  getProperties: filters => apiRequest(`/api/properties${queryString(filters)}`),
   submitEnquiry,
   submitOwnerSubmission: submission => apiRequest("/owner-submissions", {
     method: "POST",
