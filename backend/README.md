@@ -25,13 +25,24 @@ Note: change passwords before production.
 | GET | `/` | public | health check |
 | POST | `/api/login` | public | login, returns token and role |
 | GET | `/api/me` | logged in user | current user details |
-| POST | `/api/calculate` | public | property calculation |
+| POST | `/api/calculate` | public | shared locality forecast calculation |
 | GET | `/api/growth-forecast?location=Kokapet` | public | growth forecast percent |
-| GET | `/api/forecast` | public | all area forecast percentages |
+| GET | `/api/localities` | public | locality dropdown and current forecast metadata |
+| GET | `/api/forecast?locality=Kokapet&amount=10000000&type=Apartment&years=5` | public | forecast values, scenarios, and approved drivers |
+| GET | `/api/forecast-drivers?locality=Kokapet` | public | top approved locality drivers |
+| GET | `/api/forecast` | public | legacy area forecast configuration |
 | GET | `/api/market-feed` | public | latest market price per area |
 | POST | `/api/admin/market-feed` | admin only | feed market price, auto growth percent |
 | POST | `/api/admin/users` | admin only | create user |
 | PUT | `/api/admin/forecast` | admin only | manually update growth percent |
+| POST, PUT | `/api/admin/localities` | admin only | create or update locality forecast inputs |
+| GET | `/api/admin/infrastructure-events` | admin only | list pending and approved drivers |
+| POST | `/api/admin/infrastructure-events` | admin only | add a locality driver |
+| PATCH | `/api/admin/infrastructure-events/{id}/approve` | admin only | approve a driver for forecast use |
+| DELETE | `/api/admin/infrastructure-events/{id}` | admin only | remove a driver |
+| POST | `/api/report-requests` | public | save a report request and create an admin enquiry |
+
+Forecasts use locality-specific infrastructure, momentum, and supply inputs. Likely values compound locality growth for five years, then fade to the city baseline; low/high cases use the configured margins. Forecasts are unavailable when a locality has zero data points. Kokapet's seeded inputs and drivers are explicitly marked illustrative and exist to verify the sample calculation; replace them with reviewed data before relying on production outputs. Report requests do not generate a PDF.
 
 ## Deploy on Render
 - Build command: `pip install -r requirements.txt`

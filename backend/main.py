@@ -113,6 +113,9 @@ async def startup():
         ("users", "email", {"unique": True}),
         ("market_feed", [("area", 1), ("date", -1)], {}),
         ("area_forecasts", "area", {}),
+        ("localities", "name_key", {"unique": True}),
+        ("infrastructure_events", [("locality_key", 1), ("approved", 1)], {}),
+        ("report_requests", "created_at", {}),
     )
     for collection, keys, options in indexes:
         try:
@@ -152,6 +155,8 @@ async def startup():
                 "updated_at": now,
             },
         ])
+
+    await seed_forecast_data(datetime.now(timezone.utc))
 
 
 @app.on_event("shutdown")
@@ -251,9 +256,9 @@ def object_id_or_404(document_id: str):
 class CalculationRequest(BaseModel):
     property_price: float = Field(gt=0)
     area_sqft: Optional[float] = Field(default=None, gt=0)
-    location: str
-    type: str
-    years: int = Field(default=5, gt=0)
+    location: str = Field(min_length=1)
+    type: Literal["Apartment", "Villa", "Plot", "Land", "Commercial"]
+    years: int = Field(default=5, gt=0, le=40)
 
 
 class ValuationRequest(BaseModel):
@@ -282,6 +287,53 @@ class AdminUserRequest(BaseModel):
 class AdminForecastRequest(BaseModel):
     area: str = Field(min_length=1)
     growth_percent: float
+
+
+class AdminLocalityRequest(BaseModel):
+    name: str = Field(min_length=1)
+    price_per_sqft: float = Field(gt=0)
+    rent_per_sqft: float = Field(ge=0)
+    g_city: float = Field(ge=6, le=8)
+    locality_3yr_growth: float
+    s_supply: float = Field(ge=0, le=2)
+    data_points: int = Field(ge=0)
+
+
+class InfrastructureEventRequest(BaseModel):
+    locality: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    project_type: Literal[
+        "metro_station",
+        "it_park",
+        "major_road",
+        "airport_link",
+        "rail",
+        "mall",
+        "hospital",
+        "top_school",
+        "large_new_supply",
+    ]
+    status: Literal["announced", "approved", "under_construction", "opened"]
+    expected_year: int = Field(ge=2000, le=2200)
+    distance_km: float = Field(ge=0)
+    source_name: str = Field(min_length=1)
+    source_url: str = ""
+    source_date: str = Field(min_length=1)
+    verified: bool = False
+    approved: bool = False
+
+
+class ReportRequest(BaseModel):
+    name: str = Field(min_length=1)
+    phone: str = Field(min_length=1)
+    email: str = Field(min_length=1)
+    amount: float = Field(gt=0)
+    locality: str = Field(min_length=1)
+    type: Literal["Apartment", "Villa", "Plot", "Land", "Commercial"]
+    years: int = Field(gt=0, le=40)
+    likely_value: float = Field(gt=0)
+    value_low: float = Field(gt=0)
+    value_high: float = Field(gt=0)
 
 
 class PropertyRequest(BaseModel):
@@ -330,38 +382,299 @@ class OwnerSubmissionStatusRequest(BaseModel):
     status: Literal["New", "Contacted", "Approved", "Rejected"]
 
 
-LOCATION_GROWTH = {
-    "kokapet": 5.0,
-    "financial district": 4.8,
-    "narsingi": 4.6,
-    "tellapur": 4.4,
-    "hitec city": 5.1,
-    "gachibowli": 4.9,
-    "kondapur": 4.7,
+PROJECT_TYPE_UPLIFT = {
+    "metro_station": 1.5,
+    "it_park": 1.5,
+    "major_road": 1.0,
+    "airport_link": 1.0,
+    "rail": 1.0,
+    "mall": 0.5,
+    "hospital": 0.5,
+    "top_school": 0.5,
+    "large_new_supply": 2.0,
 }
-
-LOCATION_PRICE_PER_SQFT = {
-    "kokapet": 9500,
-    "financial district": 9000,
-    "narsingi": 8500,
-    "tellapur": 7500,
-    "hitec city": 10000,
-    "gachibowli": 9200,
-    "kondapur": 8800,
+STATUS_MULTIPLIER = {
+    "announced": 0.25,
+    "approved": 0.5,
+    "under_construction": 0.8,
+    "opened": 1.0,
 }
+SCENARIO_YEARS = ((0, "Today"), (3, "3y"), (5, "5y"), (7, "7y"), (10, "10y"), (15, "15y"), (20, "20y"))
+SEED_LOCALITIES = (
+    ("Kokapet", 9500, 0, 7.0, 8.0, 0.0, 1, True),
+    ("Tellapur", 7500, 0, 7.0, 4.4, 0.0, 0, False),
+    ("Gachibowli", 9200, 0, 7.0, 4.9, 0.0, 0, False),
+    ("Financial District", 9000, 0, 7.0, 4.8, 0.0, 0, False),
+    ("Narsingi", 8500, 0, 7.0, 4.6, 0.0, 0, False),
+    ("HITEC City", 10000, 0, 7.0, 5.1, 0.0, 0, False),
+    ("Kondapur", 8800, 0, 7.0, 4.7, 0.0, 0, False),
+)
 
 
-async def get_annual_growth_percent(location: str) -> float:
-    forecast = None
-    if mongo_available:
-        forecast = await database["area_forecasts"].find_one(
-            {"area": escaped_area_regex(location)}
+async def seed_forecast_data(now: datetime):
+    for name, price, rent, g_city, growth_3yr, supply, data_points, illustrative in SEED_LOCALITIES:
+        name_key = name.casefold()
+        await database["localities"].update_one(
+            {"name_key": name_key},
+            {
+                "$setOnInsert": {
+                    "name": name,
+                    "name_key": name_key,
+                    "price_per_sqft": price,
+                    "rent_per_sqft": rent,
+                    "g_city": g_city,
+                    "locality_3yr_growth": growth_3yr,
+                    "s_supply": supply,
+                    "data_points": data_points,
+                    "confidence": confidence_for_data_points(data_points),
+                    "last_updated": now,
+                    "is_illustrative": illustrative,
+                }
+            },
+            upsert=True,
         )
 
-    return (
-        float(forecast["growth_percent"])
-        if forecast and forecast.get("growth_percent") is not None
-        else float(LOCATION_GROWTH.get(location.strip().lower(), 4.5))
+    kokapet_key = "kokapet"
+    if not await database["infrastructure_events"].find_one(
+        {"locality_key": kokapet_key, "is_illustrative": True},
+        {"_id": 1},
+    ):
+        illustrative_drivers = (
+            ("Illustrative metro uplift", "metro_station"),
+            ("Illustrative IT park uplift", "it_park"),
+            ("Illustrative road uplift", "major_road"),
+            ("Illustrative airport link uplift", "airport_link"),
+        )
+        await database["infrastructure_events"].insert_many([
+            {
+                "locality": "Kokapet",
+                "locality_key": kokapet_key,
+                "title": title,
+                "project_type": project_type,
+                "status": "under_construction",
+                "expected_year": now.year + 1,
+                "distance_km": 0.5,
+                "source_name": "Illustrative test input",
+                "source_url": "",
+                "source_date": now.date().isoformat(),
+                "verified": False,
+                "approved": True,
+                "is_illustrative": True,
+                "created_at": now,
+            }
+            for title, project_type in illustrative_drivers
+        ])
+
+
+def confidence_for_data_points(data_points: int) -> str:
+    if data_points >= 20:
+        return "High"
+    if data_points >= 8:
+        return "Medium"
+    return "Low"
+
+
+def locality_key(name: str) -> str:
+    return name.strip().casefold()
+
+
+def distance_multiplier(distance_km: float) -> float:
+    if distance_km <= 1:
+        return 1.0
+    if distance_km <= 2:
+        return 0.75
+    if distance_km <= 3:
+        return 0.5
+    if distance_km <= 5:
+        return 0.25
+    return 0.0
+
+
+def verification_weight(driver: dict) -> float:
+    if re.search(r"\brumou?r\b", str(driver.get("source_name", "")), re.IGNORECASE):
+        return 0.0
+    return 1.0 if driver.get("verified") else 0.5
+
+
+def driver_uplift(driver: dict, year_offset: int, current_year: int) -> float:
+    project_type = driver.get("project_type")
+    max_uplift = PROJECT_TYPE_UPLIFT.get(project_type, 0.0)
+    status = driver.get("status")
+    status_factor = STATUS_MULTIPLIER.get(status, 0.0)
+    if status == "opened":
+        opening_year = int(driver.get("expected_year") or current_year)
+        years_since_opening = current_year + year_offset - opening_year + 1
+        status_factor = {
+            1: 1.0,
+            2: 0.66,
+            3: 0.33,
+        }.get(years_since_opening, 1.0 if years_since_opening <= 0 else 0.0)
+    uplift = (
+        max_uplift
+        * status_factor
+        * distance_multiplier(float(driver.get("distance_km", 0)))
+        * verification_weight(driver)
+    )
+    return -uplift if project_type == "large_new_supply" else uplift
+
+
+def calculate_forecast(
+    locality: dict,
+    drivers: list[dict],
+    amount: float,
+    property_type: str,
+    years: int,
+    now: Optional[datetime] = None,
+    area_sqft: Optional[float] = None,
+) -> dict:
+    now = now or datetime.now(timezone.utc)
+    g_city = float(locality["g_city"])
+    locality_3yr_growth = float(locality["locality_3yr_growth"])
+    momentum = min(max((locality_3yr_growth - g_city) / 2, -2.0), 2.0)
+    data_points = int(locality.get("data_points", 0))
+    approved_drivers = [driver for driver in drivers if driver.get("approved")]
+    current_uplifts = [
+        (driver, driver_uplift(driver, 0, now.year))
+        for driver in approved_drivers
+    ]
+    u_infra = min(sum(max(uplift, 0.0) for _, uplift in current_uplifts), 4.0)
+    driver_supply = min(
+        sum(-min(uplift, 0.0) for _, uplift in current_uplifts),
+        2.0,
+    )
+    s_supply = min(max(float(locality.get("s_supply", 0)), driver_supply), 2.0)
+    annual_growth = g_city + u_infra + momentum - s_supply
+    rental_yield = 3.0 if property_type.casefold() in {"apartment", "villa"} else 0.0
+    monthly_rent = amount * rental_yield / 100 / 12
+
+    def value_at(target_years: int, case: str) -> float:
+        value = amount
+        for year_offset in range(target_years):
+            if year_offset < 5:
+                year_uplifts = [
+                    (driver, driver_uplift(driver, year_offset, now.year))
+                    for driver in approved_drivers
+                ]
+                infra_growth = min(
+                    sum(max(uplift, 0.0) for _, uplift in year_uplifts),
+                    4.0,
+                )
+                supply_growth = min(
+                    sum(-min(uplift, 0.0) for _, uplift in year_uplifts),
+                    2.0,
+                )
+                supply = min(max(float(locality.get("s_supply", 0)), supply_growth), 2.0)
+                likely_rate = g_city + infra_growth + momentum - supply
+                rate = (
+                    max(likely_rate - 3.5, 0.0)
+                    if case == "low"
+                    else likely_rate + 3.5
+                    if case == "high"
+                    else likely_rate
+                )
+            else:
+                rate = (
+                    max(g_city - 2.0, 0.0)
+                    if case == "low"
+                    else g_city + 2.0
+                    if case == "high"
+                    else g_city
+                )
+            value *= 1 + rate / 100
+        return round(value, 2)
+
+    scenarios = [
+        {
+            "years": scenario_years,
+            "label": label,
+            "likely_value": value_at(scenario_years, "likely"),
+            "value_low": value_at(scenario_years, "low"),
+            "value_high": value_at(scenario_years, "high"),
+        }
+        for scenario_years, label in SCENARIO_YEARS
+    ]
+    selected_likely = value_at(years, "likely")
+    selected_low = value_at(years, "low")
+    selected_high = value_at(years, "high")
+    top_drivers = sorted(current_uplifts, key=lambda item: abs(item[1]), reverse=True)[:5]
+    drivers_result = [
+        {
+            "title": driver.get("title", ""),
+            "expected_year": driver.get("expected_year"),
+            "uplift_percent": round(uplift, 2),
+            "source_name": driver.get("source_name", ""),
+            "source_url": driver.get("source_url", ""),
+            "source_date": driver.get("source_date", ""),
+            "is_illustrative": bool(driver.get("is_illustrative")),
+        }
+        for driver, uplift in top_drivers
+    ]
+    last_updated = locality.get("last_updated")
+    if isinstance(last_updated, datetime):
+        last_updated = last_updated.isoformat()
+
+    return {
+        "available": data_points > 0,
+        "message": "" if data_points > 0 else "Locality data is being updated.",
+        "locality": locality["name"],
+        "amount": round(amount, 2),
+        "total_price": round(amount, 2),
+        "type": property_type,
+        "years": years,
+        "g_city": round(g_city, 2),
+        "u_infra": round(u_infra, 2),
+        "m_momentum": round(momentum, 2),
+        "s_supply": round(s_supply, 2),
+        "annual_growth_percent": round(annual_growth, 2),
+        "confidence": confidence_for_data_points(data_points),
+        "data_points": data_points,
+        "last_updated": last_updated,
+        "likely_value": selected_likely,
+        "value_low": selected_low,
+        "value_high": selected_high,
+        "growth_amount": round(selected_likely - amount, 2),
+        "forecast_percent": round((selected_likely / amount - 1) * 100, 2),
+        "monthly_rent": round(monthly_rent, 2),
+        "rental_yield_percent": rental_yield,
+        "total_rent": round(monthly_rent * 12 * years, 2),
+        "value_plus_rent": round(selected_likely + monthly_rent * 12 * years, 2),
+        "price_per_sqft": round(amount / float(area_sqft or locality.get("area_sqft")), 2)
+        if area_sqft or locality.get("area_sqft")
+        else None,
+        "stamp_duty": round(amount * 0.06, 2),
+        "registration": round(amount * 0.01, 2),
+        "grand_total": round(amount * 1.07, 2),
+        "growth_1yr": round((value_at(1, "likely") / amount - 1) * 100, 2),
+        "growth_3yr": round((value_at(3, "likely") / amount - 1) * 100, 2),
+        "growth_5yr": round((value_at(5, "likely") / amount - 1) * 100, 2),
+        "scenarios": scenarios,
+        "drivers": drivers_result,
+        "is_illustrative": bool(locality.get("is_illustrative")),
+    }
+
+
+async def load_locality_forecast(
+    locality_name: str,
+    amount: float,
+    property_type: str,
+    years: int,
+    area_sqft: Optional[float] = None,
+) -> dict:
+    require_mongodb()
+    key = locality_key(locality_name)
+    locality = await database["localities"].find_one({"name_key": key})
+    if not locality:
+        raise HTTPException(status_code=404, detail="Locality not found")
+    drivers = await database["infrastructure_events"].find(
+        {"locality_key": key, "approved": True}
+    ).to_list(length=500)
+    return calculate_forecast(
+        locality,
+        drivers,
+        amount,
+        property_type,
+        years,
+        area_sqft=area_sqft,
     )
 
 
@@ -518,6 +831,42 @@ async def create_enquiry(request: EnquiryRequest):
     return serialize_document(document)
 
 
+@app.post("/api/report-requests")
+async def create_report_request(request: ReportRequest):
+    require_mongodb()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", request.email.strip()):
+        raise HTTPException(status_code=400, detail="Enter a valid email address")
+    now = datetime.now(timezone.utc)
+    report = request.dict()
+    report.update(email=request.email.strip(), created_at=now)
+    report_result = await database["report_requests"].insert_one(report)
+    enquiry = {
+        "name": request.name.strip(),
+        "phone": request.phone.strip(),
+        "email": request.email.strip(),
+        "property_id": "",
+        "property_title": "Forecast report request",
+        "message": (
+            f"Requested an illustrative forecast report for {request.locality}, "
+            f"{request.type}, ₹{request.amount:,.2f}, over {request.years} years. "
+            f"Likely value ₹{request.likely_value:,.2f}; range "
+            f"₹{request.value_low:,.2f} to ₹{request.value_high:,.2f}."
+        ),
+        "source": "forecast-report",
+        "status": "New",
+        "created_at": now,
+    }
+    try:
+        await database["enquiries"].insert_one(enquiry)
+    except PyMongoError:
+        await database["report_requests"].delete_one({"_id": report_result.inserted_id})
+        raise
+    return {
+        "id": str(report_result.inserted_id),
+        "message": "Forecast report request submitted.",
+    }
+
+
 @app.get("/api/admin/enquiries")
 async def get_admin_enquiries(user=Depends(require_property_staff)):
     require_mongodb()
@@ -578,112 +927,83 @@ async def update_owner_submission_status(
     return serialize_document(result)
 
 
+@app.get("/api/localities")
+async def get_localities():
+    require_mongodb()
+    localities = await database["localities"].find().sort("name", 1).to_list(length=500)
+    result = []
+    for locality in localities:
+        drivers = await database["infrastructure_events"].find(
+            {"locality_key": locality["name_key"], "approved": True}
+        ).to_list(length=500)
+        forecast = calculate_forecast(locality, drivers, 1, "Apartment", 1)
+        result.append({
+            "name": locality["name"],
+            "price_per_sqft": float(locality.get("price_per_sqft", 0)),
+            "rent_per_sqft": float(locality.get("rent_per_sqft", 0)),
+            "g_city": float(locality["g_city"]),
+            "locality_3yr_growth": float(locality["locality_3yr_growth"]),
+            "s_supply": float(locality.get("s_supply", 0)),
+            "confidence": forecast["confidence"],
+            "annual_growth_percent": forecast["annual_growth_percent"],
+            "data_points": forecast["data_points"],
+            "last_updated": locality.get("last_updated").isoformat()
+            if isinstance(locality.get("last_updated"), datetime)
+            else locality.get("last_updated"),
+            "is_illustrative": bool(locality.get("is_illustrative")),
+        })
+    return result
+
+
 @app.post("/api/calculate")
 async def calculate(request: CalculationRequest):
-    total_price = round(request.property_price, 2)
-    price_per_sqft = (
-        round(total_price / request.area_sqft, 2)
-        if request.area_sqft
-        else None
+    return await load_locality_forecast(
+        request.location,
+        request.property_price,
+        request.type,
+        request.years,
+        area_sqft=request.area_sqft,
     )
-    stamp_duty = round(total_price * 0.06, 2)
-    registration = round(total_price * 0.01, 2)
-    grand_total = round(total_price + stamp_duty + registration, 2)
-    annual_growth_percent = round(
-        await get_annual_growth_percent(request.location), 2
-    )
-    years = request.years
-    likely_value = total_price * (1 + annual_growth_percent / 100) ** years
-    value_low = total_price * (1 + (annual_growth_percent - 2) / 100) ** years
-    value_high = total_price * (1 + (annual_growth_percent + 2) / 100) ** years
-    monthly_rent = total_price * 0.03 / 12
-    scenarios = []
-    for scenario_years, label in (
-        (0, "Today"),
-        (3, "3y"),
-        (5, "5y"),
-        (7, "7y"),
-        (10, "10y"),
-        (15, "15y"),
-        (20, "20y"),
-    ):
-        scenarios.append({
-            "years": scenario_years,
-            "label": label,
-            "likely_value": round(
-                total_price * (1 + annual_growth_percent / 100) ** scenario_years, 2
-            ),
-            "value_low": round(
-                total_price * (1 + (annual_growth_percent - 2) / 100) ** scenario_years, 2
-            ),
-            "value_high": round(
-                total_price * (1 + (annual_growth_percent + 2) / 100) ** scenario_years, 2
-            ),
-        })
-
-    return {
-        "total_price": total_price,
-        "price_per_sqft": price_per_sqft,
-        "stamp_duty": stamp_duty,
-        "registration": registration,
-        "grand_total": grand_total,
-        "years": years,
-        "annual_growth_percent": annual_growth_percent,
-        "likely_value": round(likely_value, 2),
-        "value_low": round(value_low, 2),
-        "value_high": round(value_high, 2),
-        "monthly_rent": round(monthly_rent, 2),
-        "rental_yield_percent": 3.0,
-        "value_plus_rent": round(likely_value + monthly_rent * 12 * years, 2),
-        "growth_amount": round(likely_value - total_price, 2),
-        "forecast_percent": round((likely_value / total_price - 1) * 100, 2),
-        "growth_1yr": round(annual_growth_percent, 2),
-        "growth_3yr": round(((1 + annual_growth_percent / 100) ** 3 - 1) * 100, 2),
-        "growth_5yr": round(((1 + annual_growth_percent / 100) ** 5 - 1) * 100, 2),
-        "scenarios": scenarios,
-    }
 
 
 @app.post("/api/valuation")
 async def valuation(request: ValuationRequest):
     location = request.location.strip()
-    price_per_sqft = None
-    if mongo_available:
-        latest_market_feed = await database["market_feed"].find_one(
-            {"area": escaped_area_regex(location)},
-            sort=[("date", -1)],
-        )
-        if latest_market_feed and latest_market_feed.get("price_per_sqft") is not None:
-            price_per_sqft = float(latest_market_feed["price_per_sqft"])
-
-    if price_per_sqft is None:
-        price_per_sqft = float(LOCATION_PRICE_PER_SQFT.get(location.lower(), 8000))
+    require_mongodb()
+    locality = await database["localities"].find_one({"name_key": locality_key(location)})
+    if not locality:
+        raise HTTPException(status_code=404, detail="Locality not found")
+    price_per_sqft = float(locality.get("price_per_sqft", 0))
 
     estimated_value = price_per_sqft * request.area_sqft
-    annual_growth_percent = round(await get_annual_growth_percent(location), 2)
+    forecast = await load_locality_forecast(location, estimated_value, request.type, 5)
 
     return {
+        "available": forecast["available"],
         "estimated_value": round(estimated_value, 2),
         "value_low": round(estimated_value * 0.94, 2),
         "value_high": round(estimated_value * 1.06, 2),
         "price_per_sqft": round(price_per_sqft, 2),
-        "annual_growth_percent": annual_growth_percent,
-        "value_1yr": round(estimated_value * (1 + annual_growth_percent / 100), 2),
-        "value_3yr": round(estimated_value * (1 + annual_growth_percent / 100) ** 3, 2),
-        "value_5yr": round(estimated_value * (1 + annual_growth_percent / 100) ** 5, 2),
+        "annual_growth_percent": forecast["annual_growth_percent"] if forecast["available"] else None,
+        "value_1yr": forecast["scenarios"][1]["likely_value"] if forecast["available"] else None,
+        "value_3yr": forecast["scenarios"][2]["likely_value"] if forecast["available"] else None,
+        "value_5yr": forecast["scenarios"][2]["likely_value"] if forecast["available"] else None,
     }
 
 
 @app.get("/api/growth-forecast")
 async def growth_forecast(location: str = Query(..., min_length=1)):
-    location = location.strip()
-    annual_growth = await get_annual_growth_percent(location)
+    forecast = await load_locality_forecast(location, 1, "Apartment", 5)
+    if not forecast["available"]:
+        return {
+            **forecast,
+            "growth_1yr": None,
+            "growth_3yr": None,
+            "growth_5yr": None,
+        }
 
     return {
-        "annual_growth_percent": round(annual_growth, 2),
-        "growth_1yr": round(annual_growth, 2),
-        "growth_3yr": round(((1 + annual_growth / 100) ** 3 - 1) * 100, 2),
-        "growth_5yr": round(((1 + annual_growth / 100) ** 5 - 1) * 100, 2),
+        **forecast,
     }
 
 
@@ -707,6 +1027,10 @@ async def save_market_feed(request: MarketFeedRequest, user=Depends(require_admi
                 "date": now,
                 "created_by": user["id"],
             }
+        )
+        await database["localities"].update_one(
+            {"name_key": locality_key(area)},
+            {"$set": {"price_per_sqft": new_price, "last_updated": now}},
         )
         return {
             "old_price": None,
@@ -742,6 +1066,10 @@ async def save_market_feed(request: MarketFeedRequest, user=Depends(require_admi
         {"area": escaped_area_regex(area)},
         {"$set": {"area": area, "growth_percent": growth_percent, "updated_at": now}},
         upsert=True,
+    )
+    await database["localities"].update_one(
+        {"name_key": locality_key(area)},
+        {"$set": {"price_per_sqft": new_price, "last_updated": now}},
     )
     return {
         "old_price": round(old_price, 2),
@@ -825,7 +1153,22 @@ async def update_admin_forecast(request: AdminForecastRequest, user=Depends(requ
 
 
 @app.get("/api/forecast")
-async def get_forecast():
+async def get_forecast(
+    locality: Optional[str] = Query(default=None, min_length=1),
+    amount: Optional[float] = Query(default=None, gt=0),
+    property_type: Optional[Literal["Apartment", "Villa", "Plot", "Land", "Commercial"]] = Query(
+        default=None, alias="type"
+    ),
+    years: Optional[int] = Query(default=None, gt=0, le=40),
+):
+    if any(value is not None for value in (locality, amount, property_type, years)):
+        if locality is None or amount is None or property_type is None or years is None:
+            raise HTTPException(
+                status_code=400,
+                detail="Locality, amount, type, and years are required for a forecast.",
+            )
+        return await load_locality_forecast(locality, amount, property_type, years)
+
     require_mongodb()
     config = await database["forecast_config"].find_one({"key": "default_growth"})
     default_growth = float(config["growth_percent"]) if config and config.get("growth_percent") is not None else 5.0
@@ -843,3 +1186,138 @@ async def get_forecast():
             if area.get("area") and area.get("growth_percent") is not None
         ],
     }
+
+
+@app.post("/api/admin/localities")
+async def create_admin_locality(request: AdminLocalityRequest, user=Depends(require_admin)):
+    require_mongodb()
+    now = datetime.now(timezone.utc)
+    name = request.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Locality name is required")
+    document = {
+        **request.dict(),
+        "name": name,
+        "name_key": locality_key(name),
+        "confidence": confidence_for_data_points(request.data_points),
+        "last_updated": now,
+        "is_illustrative": False,
+    }
+    try:
+        result = await database["localities"].insert_one(document)
+    except DuplicateKeyError as error:
+        raise HTTPException(status_code=409, detail="Locality already exists") from error
+    document["_id"] = result.inserted_id
+    return serialize_document(document)
+
+
+@app.put("/api/admin/localities")
+async def update_admin_locality(request: AdminLocalityRequest, user=Depends(require_admin)):
+    require_mongodb()
+    now = datetime.now(timezone.utc)
+    name = request.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Locality name is required")
+    document = {
+        **request.dict(),
+        "name": name,
+        "name_key": locality_key(name),
+        "confidence": confidence_for_data_points(request.data_points),
+        "last_updated": now,
+        "is_illustrative": False,
+    }
+    await database["localities"].update_one(
+        {"name_key": locality_key(name)},
+        {"$set": document},
+        upsert=True,
+    )
+    result = await database["localities"].find_one({"name_key": locality_key(name)})
+    return serialize_document(result)
+
+
+@app.get("/api/admin/infrastructure-events")
+async def get_admin_infrastructure_events(
+    locality: Optional[str] = Query(default=None, min_length=1),
+    user=Depends(require_admin),
+):
+    require_mongodb()
+    filters = {}
+    if locality:
+        filters["locality_key"] = locality_key(locality)
+    records = await database["infrastructure_events"].find(filters).sort(
+        [("approved", 1), ("created_at", -1)]
+    ).to_list(length=1000)
+    return [serialize_document(record) for record in records]
+
+
+@app.post("/api/admin/infrastructure-events")
+async def create_admin_infrastructure_event(
+    request: InfrastructureEventRequest,
+    user=Depends(require_admin),
+):
+    require_mongodb()
+    locality = await database["localities"].find_one(
+        {"name_key": locality_key(request.locality)},
+        {"_id": 0, "name": 1, "name_key": 1},
+    )
+    if not locality:
+        raise HTTPException(status_code=404, detail="Locality not found")
+    source_url = request.source_url.strip()
+    if source_url and not re.match(r"^https?://", source_url, re.IGNORECASE):
+        raise HTTPException(status_code=400, detail="Source URL must start with http:// or https://")
+    now = datetime.now(timezone.utc)
+    document = {
+        **request.dict(),
+        "locality": locality["name"],
+        "locality_key": locality["name_key"],
+        "source_url": source_url,
+        "source_date": request.source_date.strip(),
+        "created_at": now,
+        "is_illustrative": False,
+    }
+    result = await database["infrastructure_events"].insert_one(document)
+    document["_id"] = result.inserted_id
+    await database["localities"].update_one(
+        {"name_key": locality["name_key"]},
+        {"$set": {"last_updated": now}},
+    )
+    return serialize_document(document)
+
+
+@app.patch("/api/admin/infrastructure-events/{event_id}/approve")
+async def approve_admin_infrastructure_event(event_id: str, user=Depends(require_admin)):
+    require_mongodb()
+    document_id = object_id_or_404(event_id)
+    now = datetime.now(timezone.utc)
+    result = await database["infrastructure_events"].find_one_and_update(
+        {"_id": document_id},
+        {"$set": {"approved": True, "updated_at": now}},
+        return_document=True,
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Infrastructure event not found")
+    await database["localities"].update_one(
+        {"name_key": result["locality_key"]},
+        {"$set": {"last_updated": now}},
+    )
+    return serialize_document(result)
+
+
+@app.delete("/api/admin/infrastructure-events/{event_id}")
+async def delete_admin_infrastructure_event(event_id: str, user=Depends(require_admin)):
+    require_mongodb()
+    document_id = object_id_or_404(event_id)
+    result = await database["infrastructure_events"].find_one_and_delete({"_id": document_id})
+    if not result:
+        raise HTTPException(status_code=404, detail="Infrastructure event not found")
+    await database["localities"].update_one(
+        {"name_key": result["locality_key"]},
+        {"$set": {"last_updated": datetime.now(timezone.utc)}},
+    )
+    return {"id": event_id, "message": "Infrastructure event deleted"}
+
+
+@app.get("/api/forecast-drivers")
+async def get_forecast_drivers(locality: str = Query(..., min_length=1)):
+    forecast = await load_locality_forecast(locality, 1, "Apartment", 1)
+    return forecast["drivers"]

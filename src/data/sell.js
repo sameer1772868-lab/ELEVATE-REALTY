@@ -1,10 +1,1 @@
-export const sellLocations = [
-  "Kokapet",
-  "Financial District",
-  "Kondapur",
-  "Narsingi",
-  "Tellapur",
-  "Hitec City"
-];
-
-export const propertyTypes = ["Apartment", "Villa", "Plot", "Commercial"];
+export const propertyTypes = ["Apartment", "Villa", "Plot", "Land", "Commercial"];

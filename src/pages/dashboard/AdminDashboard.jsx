@@ -11,6 +11,46 @@ const navigation = [
   { id: "market-feed", label: "Market feed", icon: "↗" }
 ];
 
+const forecastProjectTypes = [
+  ["metro_station", "Metro station / line"],
+  ["it_park", "IT park / SEZ / office campus"],
+  ["major_road", "Major road / ORR / RRR / flyover"],
+  ["airport_link", "Airport link"],
+  ["rail", "Rail"],
+  ["mall", "Mall"],
+  ["hospital", "Hospital"],
+  ["top_school", "Top school"],
+  ["large_new_supply", "Large new supply"]
+];
+
+function emptyForecastLocality() {
+  return {
+    name: "",
+    price_per_sqft: "",
+    rent_per_sqft: "0",
+    g_city: "7",
+    locality_3yr_growth: "7",
+    s_supply: "0",
+    data_points: "0"
+  };
+}
+
+function emptyForecastDriver() {
+  return {
+    locality: "",
+    title: "",
+    project_type: "metro_station",
+    status: "announced",
+    expected_year: String(new Date().getFullYear() + 1),
+    distance_km: "1",
+    source_name: "",
+    source_url: "",
+    source_date: new Date().toISOString().slice(0, 10),
+    verified: false,
+    approved: false
+  };
+}
+
 function priceLabel(property) {
   const price = Number(property.price);
   if (!Number.isFinite(price)) return "Price unavailable";
@@ -121,9 +161,9 @@ function AddPropertyDialog({ onClose, onSave }) {
       <p className="admin-modal-copy">The listing will be added to the live website.</p>
       <form className="admin-property-form" onSubmit={submit}>
         <label>Property name<input name="title" required maxLength="100" placeholder="e.g. Cedar Grove Homes" /></label>
-        <label>Location<input name="location" required maxLength="80" placeholder="e.g. Kondapur" /></label>
+        <label>Location<input name="location" required maxLength="80" placeholder="e.g. Hyderabad locality" /></label>
         <div className="admin-form-row">
-          <label>Type<select name="type"><option>Apartment</option><option>Villa</option><option>Plot</option><option>Commercial</option></select></label>
+          <label>Type<select name="type"><option>Apartment</option><option>Villa</option><option>Plot</option><option>Land</option><option>Commercial</option></select></label>
           <label>Bedrooms<select name="bhk"><option>2 BHK</option><option>3 BHK</option><option>4 BHK</option><option>5 BHK</option><option>Studio</option></select></label>
         </div>
         <div className="admin-form-row">
@@ -158,14 +198,21 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
   const [statusFilter, setStatusFilter] = useState("all");
   const [showAddProperty, setShowAddProperty] = useState(false);
   const [notice, setNotice] = useState("");
-  const [marketArea, setMarketArea] = useState("Kokapet");
+  const [marketArea, setMarketArea] = useState("");
   const [marketPrice, setMarketPrice] = useState("");
   const [marketSource, setMarketSource] = useState("");
   const [marketLoading, setMarketLoading] = useState(false);
   const [marketError, setMarketError] = useState("");
   const [marketSaveMessage, setMarketSaveMessage] = useState("");
   const [marketFeed, setMarketFeed] = useState([]);
-  const [forecastConfig, setForecastConfig] = useState(null);
+  const [forecastLocalities, setForecastLocalities] = useState([]);
+  const [forecastDrivers, setForecastDrivers] = useState([]);
+  const [forecastDataLoading, setForecastDataLoading] = useState(false);
+  const [forecastDataError, setForecastDataError] = useState("");
+  const [forecastDataMessage, setForecastDataMessage] = useState("");
+  const [forecastDataSaving, setForecastDataSaving] = useState(false);
+  const [forecastLocalityForm, setForecastLocalityForm] = useState(emptyForecastLocality);
+  const [forecastDriverForm, setForecastDriverForm] = useState(emptyForecastDriver);
 
   useEffect(() => {
     document.title = "Admin Dashboard | Elevate Realty";
@@ -195,14 +242,24 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
     }
   }
 
-  async function loadForecastConfig() {
+  async function loadForecastData() {
+    setForecastDataLoading(true);
+    setForecastDataError("");
     try {
-      const response = await fetch(`${API_BASE}/api/forecast`);
-      if (handleSessionError(response.status)) return;
-      if (!response.ok) throw new Error("Server not reachable. Please try again.");
-      setForecastConfig(await response.json());
+      const [localities, drivers] = await Promise.all([
+        adminRequest("/api/localities"),
+        adminRequest("/api/admin/infrastructure-events")
+      ]);
+      setForecastLocalities(localities);
+      setForecastDrivers(drivers);
+      setForecastDriverForm(current => ({
+        ...current,
+        locality: current.locality || localities[0]?.name || ""
+      }));
     } catch (error) {
-      setMarketError(error?.message || "Server not reachable. Please try again.");
+      setForecastDataError(error?.message || "Unable to load forecast data.");
+    } finally {
+      setForecastDataLoading(false);
     }
   }
 
@@ -266,7 +323,7 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
     loadEnquiries();
     loadOwners();
     loadMarketFeed();
-    loadForecastConfig();
+    loadForecastData();
   }, []);
 
   async function saveMarketFeed(event) {
@@ -295,11 +352,93 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
       }
       const data = await response.json();
       setMarketSaveMessage(`Old price: ₹${Number(data.old_price).toLocaleString("en-IN")}, New price: ₹${Number(data.new_price).toLocaleString("en-IN")}, Growth: ${Number(data.growth_percent).toFixed(2)}%`);
-      await Promise.all([loadMarketFeed(), loadForecastConfig()]);
+      await Promise.all([loadMarketFeed(), loadForecastData()]);
     } catch (error) {
       setMarketError(error?.message || "Server not reachable. Please try again.");
     } finally {
       setMarketLoading(false);
+    }
+  }
+
+  async function saveForecastLocality(event) {
+    event.preventDefault();
+    setForecastDataSaving(true);
+    setForecastDataError("");
+    setForecastDataMessage("");
+    try {
+      const payload = {
+        ...forecastLocalityForm,
+        price_per_sqft: Number(forecastLocalityForm.price_per_sqft),
+        rent_per_sqft: Number(forecastLocalityForm.rent_per_sqft),
+        g_city: Number(forecastLocalityForm.g_city),
+        locality_3yr_growth: Number(forecastLocalityForm.locality_3yr_growth),
+        s_supply: Number(forecastLocalityForm.s_supply),
+        data_points: Number(forecastLocalityForm.data_points)
+      };
+      await adminRequest("/api/admin/localities", {
+        method: "PUT",
+        body: JSON.stringify(payload)
+      });
+      setForecastDataMessage("Forecast locality data saved.");
+      setForecastLocalityForm(emptyForecastLocality());
+      await loadForecastData();
+    } catch (error) {
+      setForecastDataError(error?.message || "Unable to save locality data.");
+    } finally {
+      setForecastDataSaving(false);
+    }
+  }
+
+  async function saveForecastDriver(event) {
+    event.preventDefault();
+    setForecastDataSaving(true);
+    setForecastDataError("");
+    setForecastDataMessage("");
+    try {
+      await adminRequest("/api/admin/infrastructure-events", {
+        method: "POST",
+        body: JSON.stringify({
+          ...forecastDriverForm,
+          expected_year: Number(forecastDriverForm.expected_year),
+          distance_km: Number(forecastDriverForm.distance_km)
+        })
+      });
+      setForecastDataMessage("Infrastructure driver saved.");
+      setForecastDriverForm(emptyForecastDriver());
+      await loadForecastData();
+    } catch (error) {
+      setForecastDataError(error?.message || "Unable to save infrastructure driver.");
+    } finally {
+      setForecastDataSaving(false);
+    }
+  }
+
+  async function approveForecastDriver(id) {
+    setForecastDataError("");
+    setForecastDataMessage("");
+    try {
+      await adminRequest(`/api/admin/infrastructure-events/${encodeURIComponent(id)}/approve`, {
+        method: "PATCH",
+        body: JSON.stringify({})
+      });
+      setForecastDataMessage("Infrastructure driver approved.");
+      await loadForecastData();
+    } catch (error) {
+      setForecastDataError(error?.message || "Unable to approve infrastructure driver.");
+    }
+  }
+
+  async function deleteForecastDriver(id) {
+    setForecastDataError("");
+    setForecastDataMessage("");
+    try {
+      await adminRequest(`/api/admin/infrastructure-events/${encodeURIComponent(id)}`, {
+        method: "DELETE"
+      });
+      setForecastDataMessage("Infrastructure driver deleted.");
+      await loadForecastData();
+    } catch (error) {
+      setForecastDataError(error?.message || "Unable to delete infrastructure driver.");
     }
   }
 
@@ -483,7 +622,7 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
             <div className="admin-panel-heading"><div><p className="admin-eyebrow">MARKET FEED</p><h2>Growth Forecast</h2></div></div>
             <form className="admin-property-form" onSubmit={saveMarketFeed}>
               <div className="admin-form-row">
-                <label>Area<input value={marketArea} onChange={event => setMarketArea(event.target.value)} required placeholder="e.g. Kokapet" /></label>
+                <label>Area<input value={marketArea} onChange={event => setMarketArea(event.target.value)} required placeholder="e.g. Hyderabad locality" /></label>
                 <label>Price per sqft (₹)<input type="number" min="0" step="1" value={marketPrice} onChange={event => setMarketPrice(event.target.value)} required placeholder="e.g. 12000" /></label>
               </div>
               <label>Source<input value={marketSource} onChange={event => setMarketSource(event.target.value)} required placeholder="Magicbricks" /></label>
@@ -510,10 +649,101 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
 
           <section className="admin-panel admin-records-panel">
             <div className="admin-panel-heading"><div><p className="admin-eyebrow">CURRENT FORECAST</p><h2>Forecast percentages</h2></div></div>
-            {forecastConfig ? <>
-              <p className="admin-health-copy">Default growth: <strong>{Number(forecastConfig.default_growth_percent).toFixed(2)}%</strong></p>
-              {forecastConfig.areas?.length ? <div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>Area</th><th>Growth</th></tr></thead><tbody>{forecastConfig.areas.map(area => <tr key={area.area}><td><strong>{area.area}</strong></td><td className="admin-price">{Number(area.growth_percent).toFixed(2)}%</td></tr>)}</tbody></table></div> : <div className="admin-empty">No area forecasts available.</div>}
-            </> : <div className="admin-empty">Loading forecast...</div>}
+            {forecastDataLoading ? <div className="admin-empty">Loading forecast...</div> : forecastLocalities.length ? <>
+              <p className="admin-health-copy">City growth baseline: <strong>{Number(forecastLocalities[0].g_city).toFixed(2)}%</strong></p>
+              <div className="admin-table-scroll"><table className="admin-table"><thead><tr><th>Locality</th><th>Annual growth</th><th>Confidence</th></tr></thead><tbody>{forecastLocalities.map(locality => <tr key={locality.name}><td><strong>{locality.name}</strong></td><td className="admin-price">{Number(locality.annual_growth_percent).toFixed(2)}%</td><td>{locality.confidence}</td></tr>)}</tbody></table></div>
+            </> : <div className="admin-empty">No locality forecasts available.</div>}
+          </section>
+
+          <section className="admin-panel admin-records-panel">
+            <div className="admin-panel-heading"><div><p className="admin-eyebrow">FORECAST DATA</p><h2>Localities and infrastructure drivers</h2></div></div>
+            {forecastDataError && <p className="admin-form-error" role="alert">{forecastDataError}</p>}
+            {forecastDataMessage && <p className="admin-record-status live" role="status">{forecastDataMessage}</p>}
+            <h3>Locality settings</h3>
+            <form className="admin-property-form" onSubmit={saveForecastLocality}>
+              <div className="admin-form-row">
+                <label>Locality name<input value={forecastLocalityForm.name} onChange={event => setForecastLocalityForm(current => ({ ...current, name: event.target.value }))} required /></label>
+                <label>Price per sqft (₹)<input type="number" min="1" step="1" value={forecastLocalityForm.price_per_sqft} onChange={event => setForecastLocalityForm(current => ({ ...current, price_per_sqft: event.target.value }))} required /></label>
+              </div>
+              <div className="admin-form-row">
+                <label>Rent per sqft (₹)<input type="number" min="0" step="1" value={forecastLocalityForm.rent_per_sqft} onChange={event => setForecastLocalityForm(current => ({ ...current, rent_per_sqft: event.target.value }))} required /></label>
+                <label>City growth (g_city %)<input type="number" min="6" max="8" step="0.1" value={forecastLocalityForm.g_city} onChange={event => setForecastLocalityForm(current => ({ ...current, g_city: event.target.value }))} required /></label>
+              </div>
+              <div className="admin-form-row">
+                <label>Locality 3-year growth (%)<input type="number" step="0.1" value={forecastLocalityForm.locality_3yr_growth} onChange={event => setForecastLocalityForm(current => ({ ...current, locality_3yr_growth: event.target.value }))} required /></label>
+                <label>Supply penalty (%)<input type="number" min="0" max="2" step="0.1" value={forecastLocalityForm.s_supply} onChange={event => setForecastLocalityForm(current => ({ ...current, s_supply: event.target.value }))} required /></label>
+              </div>
+              <label>Data points<input type="number" min="0" step="1" value={forecastLocalityForm.data_points} onChange={event => setForecastLocalityForm(current => ({ ...current, data_points: event.target.value }))} required /></label>
+              <button className="admin-save-button" type="submit" disabled={forecastDataSaving}>{forecastDataSaving ? "Saving..." : "Save locality"} <span>→</span></button>
+            </form>
+            {forecastDataLoading ? <div className="admin-empty">Loading forecast data...</div> : forecastLocalities.length ? <div className="admin-table-scroll">
+              <table className="admin-table">
+                <thead><tr><th>Locality</th><th>g_city</th><th>3-year growth</th><th>Supply</th><th>Data points</th><th>Confidence</th><th>Action</th></tr></thead>
+                <tbody>{forecastLocalities.map(locality => <tr key={locality.name}>
+                  <td><strong>{locality.name}</strong>{locality.is_illustrative && <small>Illustrative seed</small>}</td>
+                  <td>{Number(locality.g_city).toFixed(1)}%</td>
+                  <td>{Number(locality.locality_3yr_growth).toFixed(1)}%</td>
+                  <td>{Number(locality.s_supply).toFixed(1)}%</td>
+                  <td>{locality.data_points}</td>
+                  <td>{locality.confidence}</td>
+                  <td><button className="admin-row-action" type="button" onClick={() => setForecastLocalityForm({
+                    name: locality.name,
+                    price_per_sqft: String(locality.price_per_sqft),
+                    rent_per_sqft: String(locality.rent_per_sqft),
+                    g_city: String(locality.g_city),
+                    locality_3yr_growth: String(locality.locality_3yr_growth),
+                    s_supply: String(locality.s_supply),
+                    data_points: String(locality.data_points)
+                  })}>Edit</button></td>
+                </tr>)}</tbody>
+              </table>
+            </div> : <div className="admin-empty">No localities available.</div>}
+
+            <h3>Infrastructure driver</h3>
+            <form className="admin-property-form" onSubmit={saveForecastDriver}>
+              <label>Locality<select value={forecastDriverForm.locality} onChange={event => setForecastDriverForm(current => ({ ...current, locality: event.target.value }))} required>
+                <option value="" disabled>Select locality</option>
+                {forecastLocalities.map(locality => <option key={locality.name} value={locality.name}>{locality.name}</option>)}
+              </select></label>
+              <label>Driver title<input value={forecastDriverForm.title} onChange={event => setForecastDriverForm(current => ({ ...current, title: event.target.value }))} required /></label>
+              <div className="admin-form-row">
+                <label>Project type<select value={forecastDriverForm.project_type} onChange={event => setForecastDriverForm(current => ({ ...current, project_type: event.target.value }))}>{forecastProjectTypes.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+                <label>Status<select value={forecastDriverForm.status} onChange={event => setForecastDriverForm(current => ({ ...current, status: event.target.value }))}>
+                  <option value="announced">Announced</option><option value="approved">Approved</option><option value="under_construction">Under construction</option><option value="opened">Opened</option>
+                </select></label>
+              </div>
+              <div className="admin-form-row">
+                <label>Expected year<input type="number" min="2000" max="2200" step="1" value={forecastDriverForm.expected_year} onChange={event => setForecastDriverForm(current => ({ ...current, expected_year: event.target.value }))} required /></label>
+                <label>Distance (km)<input type="number" min="0" step="0.1" value={forecastDriverForm.distance_km} onChange={event => setForecastDriverForm(current => ({ ...current, distance_km: event.target.value }))} required /></label>
+              </div>
+              <div className="admin-form-row">
+                <label>Source name<input value={forecastDriverForm.source_name} onChange={event => setForecastDriverForm(current => ({ ...current, source_name: event.target.value }))} required /></label>
+                <label>Source URL<input type="url" value={forecastDriverForm.source_url} onChange={event => setForecastDriverForm(current => ({ ...current, source_url: event.target.value }))} /></label>
+              </div>
+              <label>Source date<input type="date" value={forecastDriverForm.source_date} onChange={event => setForecastDriverForm(current => ({ ...current, source_date: event.target.value }))} required /></label>
+              <div className="admin-form-row">
+                <label className="admin-checkbox"><input type="checkbox" checked={forecastDriverForm.verified} onChange={event => setForecastDriverForm(current => ({ ...current, verified: event.target.checked }))} /> Verified official source</label>
+                <label className="admin-checkbox"><input type="checkbox" checked={forecastDriverForm.approved} onChange={event => setForecastDriverForm(current => ({ ...current, approved: event.target.checked }))} /> Admin-approved</label>
+              </div>
+              <button className="admin-save-button" type="submit" disabled={forecastDataSaving || !forecastLocalities.length}>{forecastDataSaving ? "Saving..." : "Save driver"} <span>→</span></button>
+            </form>
+            {forecastDrivers.length ? <div className="admin-table-scroll">
+              <table className="admin-table">
+                <thead><tr><th>Driver</th><th>Locality</th><th>Status</th><th>Source</th><th>Verified</th><th>Approved</th><th>Actions</th></tr></thead>
+                <tbody>{forecastDrivers.map(driver => <tr key={driver.id}>
+                  <td><strong>{driver.title}</strong>{driver.is_illustrative && <small>Illustrative input</small>}</td>
+                  <td>{driver.locality}</td>
+                  <td>{driver.status}</td>
+                  <td>{driver.source_name}</td>
+                  <td>{driver.verified ? "Yes" : "No"}</td>
+                  <td>{driver.approved ? "Yes" : "Pending"}</td>
+                  <td>
+                    {!driver.approved && <button className="admin-row-action" type="button" onClick={() => approveForecastDriver(driver.id)}>Approve</button>}
+                    <button className="admin-row-action reject" type="button" onClick={() => deleteForecastDriver(driver.id)}>Delete</button>
+                  </td>
+                </tr>)}</tbody>
+              </table>
+            </div> : <div className="admin-empty">No infrastructure drivers available.</div>}
           </section>
         </>}
       </div>

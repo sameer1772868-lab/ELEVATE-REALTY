@@ -7,7 +7,12 @@ import ContactForm from "../components/forms/ContactForm.jsx";
 import PropertyGrid from "../components/property/PropertyGrid.jsx";
 import { contactPhone, contactPhoneDisplay, contactWebsite, propertySlides, whatsappUrl } from "../utils/constants.js";
 import { formatPrice, formatRupeeAmount } from "../utils/format.js";
-import { calculateProperty, getGrowthForecast } from "../services/calculationService.js";
+import {
+  calculateProperty,
+  getGrowthForecast,
+  getLocalities,
+  submitForecastReport
+} from "../services/calculationService.js";
 import { propertyService } from "../services/propertyService.js";
 import SellPage from "./SellPage.jsx";
 
@@ -57,7 +62,7 @@ function Assistant() {
 
   function reply(question) {
     const text = question.toLowerCase();
-    if (text.includes("rent") || text.includes("rental")) return "Explore verified rental homes on our Rent page. Popular areas include Kondapur, Hitec City, Financial District, and Gachibowli.";
+    if (text.includes("rent") || text.includes("rental")) return "Explore verified rental homes across Hyderabad on our Rent page.";
     if (text.includes("advisor") || text.includes("contact") || text.includes("enquiry")) return "Our advisors can help you find the right property. Use the enquiry form or choose “Talk to an advisor” in the header.";
     if (text.includes("invest")) return "The investment section includes an illustrative property value forecast. It is not a guaranteed return.";
     if (text.includes("sell") || text.includes("value")) return "We offer property valuation and guided selling assistance. Open the Sell section to estimate your property value.";
@@ -260,11 +265,12 @@ function PropertyDetailPage({ property, allProperties, propertiesLoading, proper
             </div>
             <button className="btn btn-dark" type="button" onClick={calculateLocalForecast} disabled={localForecastLoading}>{localForecastLoading ? "Calculating..." : "Calculate"}</button>
             {localForecastError && <p className="property-forecast-disclaimer" role="alert">{localForecastError}</p>}
-            {localForecast && <div className="property-forecast-values">
+            {localForecast?.available && <div className="property-forecast-values">
               <div><span>ANNUAL GROWTH</span><strong>{Number(localForecast.annual_growth_percent).toFixed(2)}%</strong></div>
               <div><span>GROWTH FORECAST IN {localForecastYears} {localForecastYears === 1 ? "YEAR" : "YEARS"}</span><strong>{localForecastYears === 1 ? localForecast.growth_1yr : localForecastYears === 3 ? localForecast.growth_3yr : localForecast.growth_5yr}%</strong></div>
               <p>Backend forecast for {property.location}</p>
             </div>}
+            {localForecast?.available === false && <p className="property-forecast-disclaimer" role="status">Locality data is being updated.</p>}
             <p className="property-forecast-disclaimer">Illustrative estimate for {property.location}, based on the same assumptions as the main forecast. Not a guarantee or financial advice.</p>
           </section>}
           <section className="property-detail-copy">
@@ -335,7 +341,18 @@ function PropertyDetailPage({ property, allProperties, propertiesLoading, proper
   </>;
 }
 
-function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, propertiesLoading, propertiesError }) {
+function HomePage({
+  onEnquiry,
+  onProperty,
+  savedProperties,
+  onSave,
+  properties,
+  propertiesLoading,
+  propertiesError,
+  localities,
+  localitiesLoading,
+  localitiesError
+}) {
   const navigate = useNavigate();
   const [searchMode, setSearchMode] = useState("Buy");
   const [location, setLocation] = useState("all");
@@ -344,13 +361,18 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
   const [filterMessage, setFilterMessage] = useState("");
   const [submittedFilters, setSubmittedFilters] = useState(null);
   const [investmentAmount, setInvestmentAmount] = useState(10000000);
-  const [investmentLocation, setInvestmentLocation] = useState("Kokapet");
+  const [investmentLocation, setInvestmentLocation] = useState("");
   const [forecastYears, setForecastYears] = useState(5);
   const [customForecastYear, setCustomForecastYear] = useState("");
   const [forecastAnimationKey, setForecastAnimationKey] = useState(0);
   const [growthForecast, setGrowthForecast] = useState(null);
   const [growthForecastLoading, setGrowthForecastLoading] = useState(false);
   const [growthForecastError, setGrowthForecastError] = useState("");
+  const [showReportForm, setShowReportForm] = useState(false);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportMessage, setReportMessage] = useState("");
+  const [reportError, setReportError] = useState("");
+  const [advisorMessage, setAdvisorMessage] = useState("");
   const forecastRequestId = useRef(0);
   const [investmentType, setInvestmentType] = useState("Apartment");
   const [heroIndex, setHeroIndex] = useState(0);
@@ -363,7 +385,7 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
       (submittedFilters.budget === "all" || (submittedFilters.budget === "under1" && property.value < 1) || (submittedFilters.budget === "1to2" && property.value >= 1 && property.value <= 2) || (submittedFilters.budget === "above2" && property.value > 2))
     )
     : featured;
-  const forecastGraphData = growthForecast?.scenarios || [];
+  const forecastGraphData = growthForecast?.available ? growthForecast.scenarios : [];
   const forecastGraphMax = forecastGraphData.length
     ? Math.max(...forecastGraphData.map(point => point.value_high)) * 1.12
     : 1;
@@ -385,10 +407,35 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
         : nearest
     ).years
     : null;
-  const formatForecastAxisPrice = value => value === 0 ? "₹0 L" : formatRupeeAmount(value);
+  const formatForecastValue = value => `₹${(Number(value) / 10000000).toFixed(2)} Cr`;
+  const formatForecastAxisPrice = formatForecastValue;
+  const selectedLocality = localities.find(locality => locality.name === investmentLocation);
+  const lastUpdated = growthForecast?.last_updated || selectedLocality?.last_updated;
+  const forecastDate = lastUpdated
+    ? new Date(lastUpdated).toLocaleDateString("en-IN")
+    : "[last_updated date]";
+
+  useEffect(() => {
+    if (!localities.length) return;
+    setInvestmentLocation(current => current || localities.find(locality => locality.data_points > 0)?.name || localities[0]?.name || "");
+  }, [localities]);
 
   async function calculateGrowthForecast() {
     const requestId = ++forecastRequestId.current;
+    setShowReportForm(false);
+    setReportMessage("");
+    setReportError("");
+    if (!investmentLocation) {
+      setGrowthForecast(null);
+      setGrowthForecastLoading(false);
+      return;
+    }
+    if (investmentAmount <= 0) {
+      setGrowthForecast(null);
+      setGrowthForecastLoading(false);
+      setGrowthForecastError("Enter a property value greater than zero.");
+      return;
+    }
     setGrowthForecastLoading(true);
     setGrowthForecastError("");
     setGrowthForecast(null);
@@ -403,17 +450,57 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
         setGrowthForecast(result);
         setForecastAnimationKey(previous => previous + 1);
       }
-    } catch {
+    } catch (error) {
       if (requestId === forecastRequestId.current) {
-        setGrowthForecastError("Server not reachable. Please try again.");
+        setGrowthForecastError(error?.message || "Unable to load the forecast. Please try again.");
       }
     } finally {
       if (requestId === forecastRequestId.current) setGrowthForecastLoading(false);
     }
   }
   useEffect(() => {
-    calculateGrowthForecast();
-  }, [investmentLocation, investmentAmount, investmentType, forecastYears]);
+    if (!localitiesLoading && investmentLocation) calculateGrowthForecast();
+  }, [localitiesLoading, investmentLocation, investmentAmount, investmentType, forecastYears]);
+
+  async function submitReportRequest(event) {
+    event.preventDefault();
+    if (!growthForecast?.available) {
+      setReportError("Forecast data is not available yet. Please wait for the calculation to complete.");
+      return;
+    }
+    setReportLoading(true);
+    setReportError("");
+    setReportMessage("");
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    try {
+      const response = await submitForecastReport({
+        name: String(formData.get("name") || "").trim(),
+        phone: String(formData.get("phone") || "").trim(),
+        email: String(formData.get("email") || "").trim(),
+        amount: Number(investmentAmount),
+        locality: investmentLocation,
+        type: investmentType,
+        years: Number(forecastYears),
+        likely_value: growthForecast.likely_value,
+        value_low: growthForecast.value_low,
+        value_high: growthForecast.value_high
+      });
+      form.reset();
+      setReportMessage(response.message || "Forecast report request submitted.");
+    } catch (error) {
+      setReportError(error?.message || "Unable to submit the request. Please try again.");
+    } finally {
+      setReportLoading(false);
+    }
+  }
+
+  function talkToAdvisor() {
+    if (!growthForecast?.available) return;
+    const message = `Forecast advisor request: ${investmentLocation}, ${investmentType}, ₹${(Number(investmentAmount) / 10000000).toFixed(2)} Cr, ${forecastYears} years; likely ₹${(growthForecast.likely_value / 10000000).toFixed(2)} Cr, range ₹${(growthForecast.value_low / 10000000).toFixed(2)}–₹${(growthForecast.value_high / 10000000).toFixed(2)} Cr, estimated growth ${growthForecast.forecast_percent}%.`;
+    setAdvisorMessage(message);
+    document.getElementById("contact")?.scrollIntoView({ behavior: "smooth" });
+  }
   useEffect(() => {
     const timer = window.setInterval(() => {
       setHeroIndex(previous => (previous + 1) % heroSlides.length);
@@ -507,6 +594,9 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
       onTypeChange={setType}
       budget={budget}
       onBudgetChange={setBudget}
+      localities={localities}
+      localitiesLoading={localitiesLoading}
+      localitiesError={localitiesError}
       onSubmit={onSearch}
     />
 
@@ -534,7 +624,7 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
       </div>
     </section>
 
-    <SellPage />
+    <SellPage localities={localities} localitiesLoading={localitiesLoading} localitiesError={localitiesError} />
 
     <section className="growth-section" id="invest">
       <header className="growth-report-heading">
@@ -545,31 +635,51 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
       <div className="forecast-layout">
         <aside className="forecast-controls">
           <label htmlFor="investmentAmount">PROPERTY VALUE<div className="forecast-input"><span>₹</span><input id="investmentAmount" type="number" value={investmentAmount} min="0" max="1000000000" step="1" onChange={event => setInvestmentAmount(Number(event.target.value))} /></div><input className="forecast-amount-slider" aria-label="Adjust property value" type="range" min="100000" max="1000000000" step="500000" value={Math.min(Math.max(investmentAmount, 100000), 1000000000)} onChange={event => setInvestmentAmount(Number(event.target.value))} /><span className="forecast-range-labels"><small>₹1 L</small><small>₹100 Cr</small></span></label>
-          <label htmlFor="investmentLocation">LOCALITY<select id="investmentLocation" value={investmentLocation} onChange={event => setInvestmentLocation(event.target.value)}>{["Kokapet", "Financial District", "Kondapur", "Narsingi", "Tellapur", "Hitec City", "Gachibowli"].map(name => <option key={name}>{name}</option>)}</select></label>
-          <label htmlFor="investmentType">PROPERTY TYPE<select id="investmentType" value={investmentType} onChange={event => setInvestmentType(event.target.value)}>{["Apartment", "Villa", "Plot", "Commercial"].map(name => <option key={name}>{name}</option>)}</select></label>
+          <label htmlFor="investmentLocation">LOCALITY<select id="investmentLocation" value={investmentLocation} onChange={event => setInvestmentLocation(event.target.value)} disabled={localitiesLoading || !localities.length}>{localities.map(locality => <option key={locality.name} value={locality.name}>{locality.name}</option>)}</select></label>
+          {localitiesLoading && <p className="filter-message" role="status">Loading localities...</p>}
+          {localitiesError && <p className="filter-message error" role="alert">{localitiesError}</p>}
+          <label htmlFor="investmentType">PROPERTY TYPE<select id="investmentType" value={investmentType} onChange={event => setInvestmentType(event.target.value)}>{          ["Apartment", "Villa", "Plot", "Land", "Commercial"].map(name => <option key={name}>{name}</option>)}</select></label>
           <label className="forecast-years-label">YEARS<div className="forecast-years">{[3, 5, 7, 10, 15, 20].map(year => <button type="button" className={forecastYears === year ? "active" : ""} key={year} onClick={() => { setForecastYears(year); setCustomForecastYear(""); setForecastAnimationKey(previous => previous + 1); }}>{year}</button>)}</div></label>
           <label htmlFor="customForecastYear">CUSTOM YEARS<input id="customForecastYear" type="number" min="1" max="40" step="1" value={customForecastYear} placeholder="Enter years (1-40)" onChange={event => { setCustomForecastYear(event.target.value); const year = Number(event.target.value); if (year > 0) setForecastYears(year); }} /></label>
-          <button className="btn btn-light forecast-full-report" type="button" onClick={calculateGrowthForecast} disabled={growthForecastLoading}>{growthForecastLoading ? "Calculating..." : "Calculate"}</button>
+          <button className="btn btn-light forecast-full-report" type="button" onClick={calculateGrowthForecast} disabled={growthForecastLoading || !investmentLocation}>{growthForecastLoading ? "Calculating..." : "Calculate"}</button>
+          <button className="btn btn-light forecast-full-report" type="button" onClick={() => { setShowReportForm(value => !value); setReportError(""); setReportMessage(""); }} disabled={!growthForecast?.available}>Get the full report (PDF)</button>
+          {showReportForm && <form className="contact-form forecast-report-form" onSubmit={submitReportRequest}>
+            <label>Your name<input name="name" required autoComplete="name" /></label>
+            <label>Phone number<input name="phone" type="tel" required autoComplete="tel" /></label>
+            <label>Email address<input name="email" type="email" required autoComplete="email" /></label>
+            <button className="btn btn-dark" type="submit" disabled={reportLoading}>{reportLoading ? "Sending..." : "Request full report"}</button>
+            {reportError && <p className="form-status error" role="alert">{reportError}</p>}
+            {reportMessage && <p className="form-status success" role="status">{reportMessage}</p>}
+          </form>}
+          <button className="btn btn-light forecast-full-report" type="button" onClick={talkToAdvisor} disabled={!growthForecast?.available}>Talk to an advisor</button>
         </aside>
         <div className="forecast-main-column">
           <div className="forecast-summary-card">
             <div className="forecast-summary-top">
               <div className="forecast-summary-primary">
-                <span className="forecast-summary-label">Likely value in {forecastYears} years · Medium confidence</span>
-                <strong key={forecastAnimationKey} className="forecast-summary-value">{growthForecast ? formatRupeeAmount(growthForecast.likely_value) : "—"}</strong>
-                {growthForecast && <p>Likely range {formatRupeeAmount(growthForecast.value_low)} to {formatRupeeAmount(growthForecast.value_high)}, from {formatRupeeAmount(investmentAmount)} today</p>}
+                <span className="forecast-summary-label">Estimated likely value in {forecastYears} years</span>
+                <strong key={forecastAnimationKey} className="forecast-summary-value">{growthForecast?.available ? formatForecastValue(growthForecast.likely_value) : "—"}</strong>
+                {growthForecast?.available && <p>Illustrative likely range: {formatForecastValue(growthForecast.value_low)} to {formatForecastValue(growthForecast.value_high)} from {formatForecastValue(investmentAmount)} today.</p>}
+                {growthForecast?.available && <span className="forecast-confidence">Confidence: {growthForecast.confidence}</span>}
+                {growthForecast?.is_illustrative && <p>Illustrative seeded test data.</p>}
+                {!localitiesError && growthForecast?.available === false && <p role="status">Locality data is being updated.</p>}
+                {growthForecastLoading && <p role="status">Updating illustrative forecast...</p>}
                 {growthForecastError && <p className="forecast-summary-highlight" role="alert">{growthForecastError}</p>}
-                {growthForecast && <p>Annual growth: <span className="forecast-summary-highlight">{Number(growthForecast.annual_growth_percent).toFixed(2)}%</span> · Forecast: <span className="forecast-summary-highlight">{Number(growthForecast.forecast_percent).toFixed(2)}%</span> · <span className="forecast-summary-highlight">{investmentLocation}</span></p>}
+                {growthForecast?.available && <p>Estimated annual growth: <span className="forecast-summary-highlight">{Number(growthForecast.annual_growth_percent).toFixed(2)}%</span> · {investmentLocation}</p>}
               </div>
-              <a className="btn btn-light forecast-advisor-link" href={`https://wa.me/${contactPhone}?text=${encodeURIComponent(`Hello Elevate Realty, please share guidance for a ${investmentType} investment in ${investmentLocation} over ${forecastYears} years.`)}`} target="_blank" rel="noreferrer">Talk to an advisor</a>
             </div>
+            {growthForecast?.available && <div className="forecast-summary-metrics forecast-value-range">
+              <div><span>Estimated low</span><strong>{formatForecastValue(growthForecast.value_low)}</strong></div>
+              <div><span>Likely</span><strong>{formatForecastValue(growthForecast.likely_value)}</strong></div>
+              <div><span>Estimated high</span><strong>{formatForecastValue(growthForecast.value_high)}</strong></div>
+            </div>}
             <div className="forecast-summary-metrics">
-              <div><span>Monthly rent</span><strong>{growthForecast ? formatRupeeAmount(growthForecast.monthly_rent) : "—"}</strong></div>
-              <div><span>Rental yield</span><strong>{growthForecast ? `${growthForecast.rental_yield_percent}%` : "—"}</strong></div>
-              <div><span>Value plus {forecastYears} years' rent</span><strong>{growthForecast ? formatRupeeAmount(growthForecast.value_plus_rent) : "—"}</strong></div>
+              <div><span>Monthly rent</span><strong>{growthForecast?.available ? formatRupeeAmount(growthForecast.monthly_rent) : "—"}</strong></div>
+              <div><span>Rental yield</span><strong>{growthForecast?.available ? `${growthForecast.rental_yield_percent}%` : "—"}</strong></div>
+              <div><span>Value plus {forecastYears} years' rent</span><strong>{growthForecast?.available ? formatRupeeAmount(growthForecast.value_plus_rent) : "—"}</strong></div>
             </div>
           </div>
-          <section className="forecast-scenario-chart" aria-labelledby="scenario-chart-heading">
+          {growthForecast?.available ? <section className="forecast-scenario-chart" aria-labelledby="scenario-chart-heading">
             <div className="forecast-scenario-heading"><div><p className="eyebrow">VALUE SCENARIOS</p><h3 id="scenario-chart-heading">Value over 20 years</h3><p>Line shows the likely value. Shading shows the low to high range. Illustrative.</p></div></div>
             <svg key={forecastAnimationKey} viewBox="0 0 1100 390" role="img" aria-labelledby="scenario-chart-title scenario-chart-description" preserveAspectRatio="xMidYMid meet">
               <title id="scenario-chart-title">Property value over 20 years</title>
@@ -582,27 +692,32 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
               <polyline points={forecastGraphLikelyPoints} className="forecast-likely-line" />
               {forecastGraphData.map((point, index) => {
                 const isSelected = point.years === forecastGraphSelectedYear;
-                  return <g key={point.years} role="img" tabIndex={0} aria-label={`${point.label}: likely value ${formatRupeeAmount(point.likely_value)}`}>
-                    <title>{`${point.label} — likely ${formatRupeeAmount(point.likely_value)}, range ${formatRupeeAmount(point.value_low)} to ${formatRupeeAmount(point.value_high)}`}</title>
+                  return <g key={point.years} role="img" tabIndex={0} aria-label={`${point.label}: likely value ${formatForecastValue(point.likely_value)}`}>
+                    <title>{`${point.label} — likely ${formatForecastValue(point.likely_value)}, range ${formatForecastValue(point.value_low)} to ${formatForecastValue(point.value_high)}`}</title>
                     <circle cx={forecastGraphX(point.years)} cy={forecastGraphY(point.likely_value)} r={isSelected ? 7 : 4} className={isSelected ? "forecast-likely-point selected" : "forecast-likely-point"} style={{ animationDelay: `${index * 90}ms`, fill: isSelected ? "var(--brand-green)" : "#fff", stroke: "var(--brand-teal)" }} />
-                    {isSelected && <text x={forecastGraphX(point.years)} y={forecastGraphY(point.likely_value) - 16} textAnchor="middle" className="forecast-value-label">{formatRupeeAmount(point.likely_value)}</text>}
-                    {point.years === 20 && <text x={forecastGraphX(point.years) + 12} y={forecastGraphY(point.likely_value) + 5} textAnchor="start" className="forecast-value-label">{formatRupeeAmount(point.likely_value)}</text>}
+                    {isSelected && <text x={forecastGraphX(point.years)} y={forecastGraphY(point.likely_value) - 16} textAnchor="middle" className="forecast-value-label">{formatForecastValue(point.likely_value)}</text>}
+                    {point.years === 20 && <text x={forecastGraphX(point.years) + 12} y={forecastGraphY(point.likely_value) + 5} textAnchor="start" className="forecast-value-label">{formatForecastValue(point.likely_value)}</text>}
                     <text x={forecastGraphX(point.years)} y={forecastGraphBottom + 28} textAnchor="middle" className="forecast-axis-label">{point.label}</text>
                 </g>;
               })}
               <line x1={forecastGraphLeft} x2={forecastGraphLeft} y1={forecastGraphTop} y2={forecastGraphBottom} className="forecast-axis-line" />
               <line x1={forecastGraphLeft} x2={forecastGraphRight} y1={forecastGraphBottom} y2={forecastGraphBottom} className="forecast-axis-line" />
             </svg>
-          </section>
+          </section> : <p className="filter-message" role="status">{growthForecast?.available === false ? "Forecast hidden while locality data is being updated." : "The illustrative forecast graph will appear when data is available."}</p>}
         </div>
       </div>
       <div className="growth-followup">
-        <div className="forecast-drivers"><p className="eyebrow">WHY THIS FORECAST</p>{[
-          ["Metro Phase 2 corridor", "May improve long-term access.", "https://hmr.gov.in/", "Project updates"],
-          ["Job growth", "Employment hubs can support housing demand.", "https://www.hmda.gov.in/", "HMDA planning"],
-          ["New supply", "More launches may influence price and rent growth.", "https://www.rera.telangana.gov.in/", "Telangana RERA"]
-        ].map(([title, copy, href, source]) => <a href={href} target="_blank" rel="noreferrer" key={title}><strong>{title}</strong><span>{copy}</span><small>{source} · Reviewed 22 Dec 2026</small></a>)}</div>
-        <p className="forecast-disclaimer">Illustrative only: these estimates are not a guarantee of future value or returns. Property prices can fall as well as rise. Please consult an advisor and verify independently before investing.</p>
+        <div className="forecast-drivers">
+          <p className="eyebrow">WHY THIS FORECAST</p>
+          {growthForecast?.available && growthForecast.drivers?.length
+            ? growthForecast.drivers.map(driver => <article key={`${driver.title}-${driver.expected_year}`}>
+              <strong>{driver.title}{driver.is_illustrative ? " · Illustrative input" : ""}</strong>
+              <span>Expected {driver.expected_year} · {driver.uplift_percent >= 0 ? "+" : ""}{Number(driver.uplift_percent).toFixed(2)}%/yr</span>
+              <small>{driver.source_url ? <a href={driver.source_url} target="_blank" rel="noreferrer">{driver.source_name}</a> : driver.source_name}{driver.source_date ? ` · ${driver.source_date}` : ""}</small>
+            </article>)
+            : <p className="forecast-driver-empty">Locality drivers are being updated by our research team.</p>}
+        </div>
+        <p className="forecast-disclaimer">Estimates are based on past price trends, announced infrastructure and market data as of {forecastDate}. They are illustrative, not a guarantee of future value or returns. Property prices can fall as well as rise. Please consult an advisor and verify independently before investing. Elevate Realty, TG RERA Reg. No. [number].</p>
       </div>
     </section>
 
@@ -634,7 +749,12 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
       <div><p className="eyebrow">A MORE TRUSTED PROPERTY EXPERIENCE</p><h2>Good decisions begin<br />with <em>good people.</em></h2><p className="uniform-section-paragraph">Elevate Realty brings buyers, owners, builders and trusted service partners together. Our approach is simple: verify before listing, communicate clearly and stay available after the deal.</p><div className="trust-points"><span>✓ Verified listings</span><span>✓ Video walkthroughs</span><span>✓ Human-led advice</span></div></div>
     </section>
 
-    <ContactForm onSubmit={onEnquiry} />
+    <ContactForm
+      onSubmit={onEnquiry}
+      prefillMessage={advisorMessage}
+      enquirySource={advisorMessage ? "forecast-advisor" : "website"}
+      onPrefillConsumed={() => setAdvisorMessage("")}
+    />
   </>;
 }
 
@@ -705,9 +825,32 @@ export default function App({ page: routePage, propertyId: routePropertyId }) {
   const [properties, setProperties] = useState([]);
   const [propertiesLoading, setPropertiesLoading] = useState(true);
   const [propertiesError, setPropertiesError] = useState("");
+  const [localities, setLocalities] = useState([]);
+  const [localitiesLoading, setLocalitiesLoading] = useState(true);
+  const [localitiesError, setLocalitiesError] = useState("");
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
   const currentProperty = page === "property" ? properties.find(property => property.id === propertyId) : null;
+
+  useEffect(() => {
+    if (!["home", "sell"].includes(page)) return;
+    let isCurrentRequest = true;
+    setLocalitiesLoading(true);
+    setLocalitiesError("");
+    getLocalities()
+      .then(records => {
+        if (isCurrentRequest) setLocalities(records);
+      })
+      .catch(error => {
+        if (isCurrentRequest) setLocalitiesError(error?.message || "Unable to load localities.");
+      })
+      .finally(() => {
+        if (isCurrentRequest) setLocalitiesLoading(false);
+      });
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, [page]);
 
   useEffect(() => {
     if (!["home", "properties", "rent", "property"].includes(page)) return;
@@ -798,11 +941,11 @@ export default function App({ page: routePage, propertyId: routePropertyId }) {
     <Navbar page={page} onContact={goToContact} />
     <main>
       {page === "sell"
-        ? <SellPage />
+        ? <SellPage localities={localities} localitiesLoading={localitiesLoading} localitiesError={localitiesError} />
         : page === "property"
         ? <PropertyDetailPage property={currentProperty} allProperties={properties} propertiesLoading={propertiesLoading} propertiesError={propertiesError} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} />
         : page === "home"
-          ? <HomePage onEnquiry={showEnquiry} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} properties={properties} propertiesLoading={propertiesLoading} propertiesError={propertiesError} />
+          ? <HomePage onEnquiry={showEnquiry} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} properties={properties} propertiesLoading={propertiesLoading} propertiesError={propertiesError} localities={localities} localitiesLoading={localitiesLoading} localitiesError={localitiesError} />
           : <ListingsPage page={page} properties={properties} propertiesLoading={propertiesLoading} propertiesError={propertiesError} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} />}
     </main>
     <Footer page={page} />

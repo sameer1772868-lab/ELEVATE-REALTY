@@ -8,7 +8,7 @@ async function submitEnquiry(enquiry) {
     property_id: String(enquiry?.property_id ?? ""),
     property_title: String(enquiry?.property_title ?? "General enquiry") || "General enquiry",
     message: String(enquiry?.message ?? ""),
-    source: "website"
+    source: String(enquiry?.source ?? "website")
   };
   console.log("Enquiry request body:", body);
 

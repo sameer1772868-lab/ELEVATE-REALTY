@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { propertyTypes, sellLocations } from "../data/sell.js";
+import { propertyTypes } from "../data/sell.js";
 import { getPropertyValuation } from "../services/calculationService.js";
 import { propertyService } from "../services/propertyService.js";
 import { formatRupeeAmount } from "../utils/format.js";
 
-export default function SellPage() {
-  const [valuation, setValuation] = useState({ location: "Kokapet", type: "Apartment", area: 1650, age: "new", propertyPrice: "" });
+export default function SellPage({ localities = [], localitiesLoading = false, localitiesError = "" }) {
+  const [valuation, setValuation] = useState({ location: "", type: "Apartment", area: 1650, age: "new", propertyPrice: "" });
   const [valuationResult, setValuationResult] = useState(null);
   const [isCalculating, setIsCalculating] = useState(false);
   const [calculationError, setCalculationError] = useState("");
@@ -19,7 +19,14 @@ export default function SellPage() {
     setValuation(previous => ({ ...previous, [field]: value }));
   }
 
+  useEffect(() => {
+    if (!valuation.location && localities.length) {
+      setValuationField("location", localities.find(locality => locality.data_points > 0)?.name || localities[0].name);
+    }
+  }, [localities, valuation.location]);
+
   async function handleCalculateProperty() {
+    if (!valuation.location) return;
     const requestId = ++calculationRequestId.current;
     setIsCalculating(true);
     setCalculationError("");
@@ -32,9 +39,9 @@ export default function SellPage() {
         type
       });
       if (requestId === calculationRequestId.current) setValuationResult(result);
-    } catch {
+    } catch (error) {
       if (requestId === calculationRequestId.current) {
-        setCalculationError("Server not reachable. Please try again.");
+        setCalculationError(error?.message || "Server not reachable. Please try again.");
       }
     } finally {
       if (requestId === calculationRequestId.current) setIsCalculating(false);
@@ -42,7 +49,7 @@ export default function SellPage() {
   }
 
   useEffect(() => {
-    handleCalculateProperty();
+    if (valuation.location) handleCalculateProperty();
   }, [valuation.area, valuation.location, valuation.type]);
 
   function handlePhotoChange(event) {
@@ -80,7 +87,13 @@ export default function SellPage() {
       });
       setSellStatus("Thank you! Your property submission is ready for review.");
       form.reset();
-      setValuation({ location: "Kokapet", type: "Apartment", area: 1650, age: "new", propertyPrice: "" });
+      setValuation({
+        location: localities.find(locality => locality.data_points > 0)?.name || localities[0]?.name || "",
+        type: "Apartment",
+        area: 1650,
+        age: "new",
+        propertyPrice: ""
+      });
       setPhotoHint("Up to 8 images.");
       setPhotoError(false);
     } catch (error) {
@@ -113,12 +126,15 @@ export default function SellPage() {
           {calculationError && <em className="error">{calculationError}</em>}
           <small>Illustration based on backend service data, not a formal valuation or offer. An advisor will confirm a real figure after reviewing your documents.</small>
         </div>
-        <button className="btn btn-light" type="button" onClick={handleCalculateProperty} disabled={isCalculating}>{isCalculating ? "Calculating..." : "Calculate"}</button>
+        <button className="btn btn-light" type="button" onClick={handleCalculateProperty} disabled={isCalculating || !valuation.location}>{isCalculating ? "Calculating..." : "Calculate"}</button>
       </section>
       <section className="unified-sell-section">
         <div className="unified-sell-heading"><p className="eyebrow">PROPERTY DETAILS</p><h3>Tell us about your property</h3><p>Enter the details below to preview your illustrative valuation.</p></div>
         <div className="unified-sell-fields">
-          <label>LOCATION<select name="location" value={valuation.location} onChange={event => setValuationField("location", event.target.value)}>{sellLocations.map(name => <option key={name}>{name}</option>)}</select></label>
+          <label>LOCATION<select name="location" value={valuation.location} onChange={event => setValuationField("location", event.target.value)} required disabled={localitiesLoading || !localities.length}>
+            {!valuation.location && <option value="" disabled>{localitiesLoading ? "Loading localities..." : "Select locality"}</option>}
+            {localities.map(locality => <option key={locality.name} value={locality.name}>{locality.name}</option>)}
+          </select>{localitiesError && <span className="field-hint error" role="alert">{localitiesError}</span>}</label>
           <label>PROPERTY TYPE<select name="type" value={valuation.type} onChange={event => setValuationField("type", event.target.value)}>{propertyTypes.map(name => <option key={name}>{name}</option>)}</select></label>
           <label>AREA (SQ FT)<input required name="area" type="number" value={valuation.area} min="0" max="50000" step="1" onChange={event => setValuationField("area", event.target.value)} /></label>
           <label>PROPERTY AGE<select name="age" value={valuation.age} onChange={event => setValuationField("age", event.target.value)}><option value="new">New / under construction</option><option value="1to5">1–5 years</option><option value="5to10">5–10 years</option><option value="10plus">10+ years</option></select></label>

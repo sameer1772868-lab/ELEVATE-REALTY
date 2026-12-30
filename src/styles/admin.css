@@ -170,6 +170,8 @@
 .admin-property-form label{display:flex;flex-direction:column;gap:6px;color:#767d74;font-size:9px;font-weight:700}
 .admin-property-form input,.admin-property-form select{width:100%;height:37px;padding:0 10px;border:1px solid #e1e2db;background:#fff;color:#354139;outline:none;font:10px "DM Sans",sans-serif}
 .admin-property-form input:focus,.admin-property-form select:focus{border-color:#b69a65}
+.admin-property-form label.admin-checkbox{flex-direction:row;align-items:center;gap:8px}
+.admin-property-form label.admin-checkbox input[type=checkbox]{width:16px;height:16px;flex:none}
 .admin-form-row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .admin-save-button{height:41px;margin-top:6px;padding:0 14px;display:flex;justify-content:space-between;align-items:center;border:0;background:#26352b;color:#fff;font:600 10px "DM Sans",sans-serif;cursor:pointer}
 .admin-save-button:hover{background:#a48853}
