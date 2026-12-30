@@ -120,9 +120,9 @@ export default function SellPage() {
         <div className="unified-sell-fields">
           <label>LOCATION<select name="location" value={valuation.location} onChange={event => setValuationField("location", event.target.value)}>{sellLocations.map(name => <option key={name}>{name}</option>)}</select></label>
           <label>PROPERTY TYPE<select name="type" value={valuation.type} onChange={event => setValuationField("type", event.target.value)}>{propertyTypes.map(name => <option key={name}>{name}</option>)}</select></label>
-          <label>AREA (SQ FT)<input required name="area" type="number" value={valuation.area} min="200" max="50000" step="50" onChange={event => setValuationField("area", event.target.value)} /></label>
+          <label>AREA (SQ FT)<input required name="area" type="number" value={valuation.area} min="0" max="50000" step="1" onChange={event => setValuationField("area", event.target.value)} /></label>
           <label>PROPERTY AGE<select name="age" value={valuation.age} onChange={event => setValuationField("age", event.target.value)}><option value="new">New / under construction</option><option value="1to5">1–5 years</option><option value="5to10">5–10 years</option><option value="10plus">10+ years</option></select></label>
-          <label>EXPECTED PRICE (₹)<input required name="price" type="number" min="100000" step="100000" value={valuation.propertyPrice} onChange={event => setValuationField("propertyPrice", event.target.value)} placeholder="e.g. 15000000" /></label>
+          <label>EXPECTED PRICE (₹)<input required name="price" type="number" min="0" step="1" value={valuation.propertyPrice} onChange={event => setValuationField("propertyPrice", event.target.value)} placeholder="e.g. 15000000" /></label>
           <label className="unified-sell-full">ABOUT THE PROPERTY<textarea name="message" rows="4" placeholder="Bedrooms, facing, amenities, floor, any loan on the property..." /></label>
           <label className="unified-sell-full">PHOTOS (OPTIONAL)<input type="file" accept="image/*" multiple onChange={handlePhotoChange} /><span className={`field-hint${photoError ? " error" : ""}`}>{photoHint}</span></label>
         </div>

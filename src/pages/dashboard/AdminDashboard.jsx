@@ -128,9 +128,9 @@ function AddPropertyDialog({ onClose, onSave }) {
         </div>
         <div className="admin-form-row">
           <label>Listing<select name="listing" value={listing} onChange={event => setListing(event.target.value)}><option value="Buy">For sale</option><option value="Rent">For rent</option></select></label>
-          <label>Price (₹)<input name="price" type="number" min={listing === "Rent" ? 1 : 100000} max="1000000000000" step={listing === "Rent" ? 1000 : 100000} required placeholder={listing === "Rent" ? "e.g. 38000" : "e.g. 12000000"} /></label>
+          <label>Price (₹)<input name="price" type="number" min="0" max="1000000000000" step="1" required placeholder={listing === "Rent" ? "e.g. 38000" : "e.g. 12000000"} /></label>
         </div>
-        <label>Area (sq ft)<input name="area_sqft" type="number" min="1" required /></label>
+        <label>Area (sq ft)<input name="area_sqft" type="number" min="0" step="1" required /></label>
         <label>Image URL<input name="image_url" type="url" placeholder="https://..." /></label>
         <label>Description<textarea name="description" rows="3" /></label>
         {error && <p className="admin-form-error" role="alert">{error}</p>}
@@ -484,7 +484,7 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
             <form className="admin-property-form" onSubmit={saveMarketFeed}>
               <div className="admin-form-row">
                 <label>Area<input value={marketArea} onChange={event => setMarketArea(event.target.value)} required placeholder="e.g. Kokapet" /></label>
-                <label>Price per sqft (₹)<input type="number" min="1" step="1" value={marketPrice} onChange={event => setMarketPrice(event.target.value)} required placeholder="e.g. 12000" /></label>
+                <label>Price per sqft (₹)<input type="number" min="0" step="1" value={marketPrice} onChange={event => setMarketPrice(event.target.value)} required placeholder="e.g. 12000" /></label>
               </div>
               <label>Source<input value={marketSource} onChange={event => setMarketSource(event.target.value)} required placeholder="Magicbricks" /></label>
               {marketSaveMessage && <p className="admin-record-status live" role="status">{marketSaveMessage}</p>}
