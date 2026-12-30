@@ -116,6 +116,8 @@ async def startup():
         ("localities", "name_key", {"unique": True}),
         ("infrastructure_events", [("locality_key", 1), ("approved", 1)], {}),
         ("report_requests", "created_at", {}),
+        ("leads", "created_at", {}),
+        ("leads", "source_enquiry_id", {"unique": True, "sparse": True}),
     )
     for collection, keys, options in indexes:
         try:
@@ -157,6 +159,8 @@ async def startup():
         ])
 
     await seed_forecast_data(datetime.now(timezone.utc))
+    await migrate_enquiries_to_leads()
+    await seed_test_lead_if_empty(datetime.now(timezone.utc))
 
 
 @app.on_event("shutdown")
@@ -218,6 +222,59 @@ def serialize_document(document):
         if isinstance(result.get(key), datetime):
             result[key] = result[key].isoformat()
     return result
+
+
+def lead_from_enquiry_record(enquiry, source_enquiry_id=None):
+    status_to_stage = {"new": "New", "contacted": "Contacted", "closed": "Lost"}
+    amount = enquiry.get("amount")
+    budget = float(amount) / 10_000_000 if amount is not None else None
+    lead = {
+        "name": str(enquiry.get("name") or "Website enquiry").strip(),
+        "phone": str(enquiry.get("phone") or "").strip(),
+        "email": str(enquiry.get("email") or "").strip().lower(),
+        "area": str(enquiry.get("locality") or enquiry.get("property_title") or "General enquiry").strip(),
+        "bhk": str(enquiry.get("bhk") or "").strip(),
+        "budget": budget,
+        "stage": status_to_stage.get(str(enquiry.get("status", "New")).casefold(), "New"),
+        "source": str(enquiry.get("source") or "website"),
+        "follow_up_date": enquiry.get("follow_up_date"),
+        "assigned_to": str(enquiry.get("assigned_to") or ""),
+        "next_step": str(enquiry.get("message") or "Review enquiry"),
+        "created_at": enquiry.get("created_at") or datetime.now(timezone.utc),
+    }
+    if source_enquiry_id:
+        lead["source_enquiry_id"] = source_enquiry_id
+    return lead
+
+
+async def migrate_enquiries_to_leads():
+    cursor = database["enquiries"].find()
+    async for enquiry in cursor:
+        source_enquiry_id = str(enquiry["_id"])
+        await database["leads"].update_one(
+            {"source_enquiry_id": source_enquiry_id},
+            {"$setOnInsert": lead_from_enquiry_record(enquiry, source_enquiry_id)},
+            upsert=True,
+        )
+
+
+async def seed_test_lead_if_empty(now):
+    leads = database["leads"]
+    if await leads.count_documents({}) == 0:
+        await leads.insert_one({
+            "name": "Sales Test Lead",
+            "phone": "",
+            "email": "",
+            "area": "Test lead",
+            "bhk": "",
+            "budget": 0,
+            "stage": "New",
+            "source": "test",
+            "follow_up_date": None,
+            "assigned_to": "Sales Team",
+            "next_step": "Review test lead",
+            "created_at": now,
+        })
 
 
 def format_indian_number(value: float) -> str:
@@ -365,6 +422,24 @@ class EnquiryRequest(BaseModel):
 
 class EnquiryStatusRequest(BaseModel):
     status: Literal["New", "Contacted", "Closed"]
+
+
+class LeadCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    phone: str = ""
+    email: str = ""
+    area: str = Field(min_length=1, max_length=120)
+    bhk: str = ""
+    budget: Optional[float] = Field(default=None, ge=0)
+    stage: Literal["New", "Contacted", "Viewing", "Negotiation", "Won", "Lost"] = "New"
+    source: str = "sales"
+    follow_up_date: Optional[datetime] = None
+    assigned_to: str = ""
+    next_step: str = ""
+
+
+class LeadStageRequest(BaseModel):
+    stage: Literal["New", "Contacted", "Viewing", "Negotiation", "Won", "Lost"]
 
 
 class OwnerSubmissionRequest(BaseModel):
@@ -821,12 +896,62 @@ async def delete_property(property_id: str, user=Depends(require_admin)):
     return {"id": property_id, "message": "Property deleted"}
 
 
+@app.get("/api/leads")
+async def get_sales_leads(user=Depends(require_property_staff)):
+    require_mongodb()
+    records = await database["leads"].find().sort("created_at", -1).to_list(length=None)
+    return [serialize_document(record) for record in records]
+
+
+@app.post("/api/leads")
+async def create_sales_lead(request: LeadCreateRequest, user=Depends(require_property_staff)):
+    require_mongodb()
+    document = request.dict()
+    document.update(
+        name=request.name.strip(),
+        email=request.email.strip().lower(),
+        phone=request.phone.strip(),
+        area=request.area.strip(),
+        source=request.source.strip() or "sales",
+        created_at=datetime.now(timezone.utc),
+    )
+    result = await database["leads"].insert_one(document)
+    document["_id"] = result.inserted_id
+    return serialize_document(document)
+
+
+@app.patch("/api/leads/{lead_id}")
+async def update_sales_lead_stage(
+    lead_id: str,
+    request: LeadStageRequest,
+    user=Depends(require_property_staff),
+):
+    require_mongodb()
+    document_id = object_id_or_404(lead_id)
+    result = await database["leads"].find_one_and_update(
+        {"_id": document_id},
+        {"$set": {"stage": request.stage, "updated_at": datetime.now(timezone.utc)}},
+        return_document=True,
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Lead not found")
+    return serialize_document(result)
+
+
 @app.post("/api/enquiries")
 async def create_enquiry(request: EnquiryRequest):
     require_mongodb()
     document = request.dict()
     document.update(status="New", created_at=datetime.now(timezone.utc))
     result = await database["enquiries"].insert_one(document)
+    try:
+        await database["leads"].insert_one(
+            lead_from_enquiry_record(document, str(result.inserted_id))
+        )
+    except PyMongoError:
+        await database["leads"].delete_one({"source_enquiry_id": str(result.inserted_id)})
+        await database["enquiries"].delete_one({"_id": result.inserted_id})
+        raise
     document["_id"] = result.inserted_id
     return serialize_document(document)
 
@@ -856,9 +981,22 @@ async def create_report_request(request: ReportRequest):
         "status": "New",
         "created_at": now,
     }
+    enquiry_result = None
     try:
-        await database["enquiries"].insert_one(enquiry)
+        enquiry_result = await database["enquiries"].insert_one(enquiry)
+        lead = lead_from_enquiry_record(enquiry, str(enquiry_result.inserted_id))
+        lead.update(
+            area=request.locality,
+            budget=request.amount / 10_000_000,
+            next_step="Respond to forecast report request",
+        )
+        await database["leads"].insert_one(lead)
     except PyMongoError:
+        if enquiry_result:
+            await database["leads"].delete_one(
+                {"source_enquiry_id": str(enquiry_result.inserted_id)}
+            )
+            await database["enquiries"].delete_one({"_id": enquiry_result.inserted_id})
         await database["report_requests"].delete_one({"_id": report_result.inserted_id})
         raise
     return {

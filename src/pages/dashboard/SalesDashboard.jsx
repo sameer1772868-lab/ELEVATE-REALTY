@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import "../../styles/admin.css";
 import "../../styles/sales.css";
+import { createSalesLead, getSalesLeads, updateSalesLeadStage } from "../../services/leadsService.js";
 
 const stages = ["New", "Contacted", "Viewing", "Negotiation", "Won", "Lost"];
 const navigation = [
@@ -11,26 +12,17 @@ const navigation = [
 ];
 
 function formatBudget(value) {
-  if (!Number.isFinite(value) || value <= 0) return "Not provided";
+  if (!Number.isFinite(value)) return "Not provided";
+  if (value <= 0) return "₹0 L";
   return value >= 1 ? `₹${value.toFixed(2)} Cr` : `₹${Math.round(value * 100)} L`;
 }
 
 function formatFollowUp(value) {
   const date = new Date(value);
+  if (!value || Number.isNaN(date.getTime())) return "Not scheduled";
   const today = new Date();
   const sameDay = date.toDateString() === today.toDateString();
   return sameDay ? "Today" : new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "short" }).format(date);
-}
-
-function getCurrentIsoWeek() {
-  const thursday = new Date();
-  thursday.setHours(0, 0, 0, 0);
-  thursday.setDate(thursday.getDate() + 3 - ((thursday.getDay() + 6) % 7));
-  const year = thursday.getFullYear();
-  const firstThursday = new Date(year, 0, 4);
-  firstThursday.setDate(firstThursday.getDate() + 3 - ((firstThursday.getDay() + 6) % 7));
-  const week = 1 + Math.round((thursday - firstThursday) / 604800000);
-  return `${year}-W${String(week).padStart(2, "0")}`;
 }
 
 function getIsoWeekStart(value) {
@@ -118,23 +110,40 @@ function AddLeadDialog({ onClose, onAdd }) {
 
 export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRole }) {
   const [section, setSection] = useState("overview");
-  const [leads, setLeads] = useState([
-    { id: "lead-1", name: "Rohan Mehta", email: "rohan@example.com", phone: "+91 98765 43210", property: "Skyline Residences", budget: 1.5, stage: "Viewing", agent: "Ananya Rao", followUp: new Date().toISOString(), nextStep: "Confirm viewing" }
-  ]);
+  const [leads, setLeads] = useState([]);
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState("all");
-  const [selectedWeek, setSelectedWeek] = useState(getCurrentIsoWeek);
+  const [selectedWeek, setSelectedWeek] = useState("");
   const [showAddLead, setShowAddLead] = useState(false);
-  const [storageReady, setStorageReady] = useState(true);
-  const [storageMessage, setStorageMessage] = useState("");
+  const [leadsLoading, setLeadsLoading] = useState(true);
+  const [leadsError, setLeadsError] = useState("");
   const [notice, setNotice] = useState("");
 
   useEffect(() => {
     document.title = "Sales Dashboard | Elevate Realty";
   }, []);
 
+  const loadLeads = useCallback(async () => {
+    setLeadsLoading(true);
+    setLeadsError("");
+    try {
+      setLeads(await getSalesLeads());
+      return { success: true };
+    } catch (error) {
+      setLeadsError(error.message || "Unable to load sales leads.");
+      return { success: false, error: error.message || "Unable to load sales leads." };
+    } finally {
+      setLeadsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadLeads();
+  }, [loadLeads]);
+
   const weeklyLeads = useMemo(() => {
     const start = getIsoWeekStart(selectedWeek);
+    if (!selectedWeek) return leads;
     if (!start) return [];
     const end = new Date(start);
     end.setDate(end.getDate() + 7);
@@ -151,29 +160,53 @@ export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRol
     return sourceLeads.filter(lead => {
       const matchesSearch = !query || [lead.name, lead.email, lead.property, lead.agent].some(value => value.toLowerCase().includes(query));
       const matchesStage = stageFilter === "all" || lead.stage === stageFilter;
-      const matchesPipeline = section !== "pipeline" || stageFilter !== "all" || !["Won", "Lost"].includes(lead.stage);
-      return matchesSearch && matchesStage && matchesPipeline;
+      return matchesSearch && matchesStage;
     });
   }, [leads, weeklyLeads, search, stageFilter, section]);
 
-  const activeLeads = weeklyLeads.filter(lead => !["Won", "Lost"].includes(lead.stage));
-  const pipelineValue = activeLeads.reduce((total, lead) => total + lead.budget, 0);
-  const viewings = weeklyLeads.filter(lead => lead.stage === "Viewing").length;
-  const wonDeals = weeklyLeads.filter(lead => lead.stage === "Won").length;
+  const activeLeads = leads.filter(lead => !["Won", "Lost"].includes(lead.stage));
+  const pipelineValue = activeLeads.reduce((total, lead) => total + (lead.budget || 0), 0);
+  const viewings = leads.filter(lead => lead.stage === "Viewing").length;
+  const wonDeals = leads.filter(lead => lead.stage === "Won").length;
+  const hasLoadedData = !leadsLoading && !leadsError;
+  const upcomingFollowUps = useMemo(() => {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const datedLeads = activeLeads.map(lead => ({ lead, date: new Date(lead.followUp) }))
+      .filter(item => item.lead.followUp && !Number.isNaN(item.date.getTime()));
+    if (!datedLeads.length) {
+      return activeLeads.slice().sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)).slice(0, 4);
+    }
+    return datedLeads.filter(item => item.date >= today)
+      .sort((a, b) => a.date - b.date)
+      .slice(0, 4)
+      .map(item => item.lead);
+  }, [activeLeads]);
   const title = navigation.find(item => item.id === section)?.label || "Overview";
 
   async function updateStage(id, stage) {
-    setStorageMessage("");
-    setLeads(current => current.map(lead => lead.id === id ? { ...lead, stage } : lead));
-    setNotice("Pipeline updated for this session.");
-    window.setTimeout(() => setNotice(""), 2600);
+    try {
+      await updateSalesLeadStage(id, stage);
+      const refresh = await loadLeads();
+      if (!refresh.success) return;
+      setNotice("Pipeline stage updated.");
+      window.setTimeout(() => setNotice(""), 2600);
+    } catch (error) {
+      setLeadsError(error.message || "Unable to update the lead stage.");
+    }
   }
 
   async function addLead(lead) {
-    const result = { ...lead, id: `lead-${Date.now()}`, followUp: new Date().toISOString(), nextStep: "Initial follow-up" };
-    setLeads(current => [result, ...current]);
-    setNotice("Lead added for this session.");
-    window.setTimeout(() => setNotice(""), 2600);
+    try {
+      await createSalesLead(lead);
+      const refresh = await loadLeads();
+      if (!refresh.success) throw new Error(`Lead was saved, but the refreshed list could not be loaded: ${refresh.error}`);
+      setNotice("Lead added to sales pipeline.");
+      window.setTimeout(() => setNotice(""), 2600);
+    } catch (error) {
+      setLeadsError(error.message || "Unable to add the lead.");
+      throw error;
+    }
   }
 
   return <div className="admin-shell sales-shell">
@@ -186,7 +219,7 @@ export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRol
       <nav className="admin-nav" aria-label="Sales sections">
         {navigation.map(item => <button key={item.id} className={section === item.id ? "active" : ""} type="button" onClick={() => setSection(item.id)} aria-current={section === item.id ? "page" : undefined}>
           <span className="admin-nav-icon" aria-hidden="true">{item.icon}</span>{item.label}
-          {item.id === "leads" && <span className="admin-nav-count">{leads.length}</span>}
+          {item.id === "leads" && <span className="admin-nav-count">{hasLoadedData ? leads.length : "—"}</span>}
         </button>)}
       </nav>
       <div className="admin-sidebar-bottom"><div className="admin-profile-mark">E</div><div><strong>Elevate Realty</strong><span>Sales workspace</span></div></div>
@@ -202,7 +235,7 @@ export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRol
 
       <div className="admin-content">
         <div className="admin-demo-banner"><span>SALES WORKSPACE</span> Leads and website enquiries tracked in this dashboard.</div>
-        {storageMessage && <div className="admin-alert" role="alert"><span>!</span><p>{storageMessage}</p></div>}
+        {leadsError && <div className="admin-alert" role="alert"><span>!</span><p>{leadsError}</p></div>}
         {notice && <div className="admin-toast" role="status">{notice}</div>}
 
         <section className="admin-page-heading">
@@ -212,17 +245,17 @@ export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRol
             <p className="admin-heading-copy">{section === "overview" ? "Keep your sales pipeline and next steps moving." : section === "leads" ? "Search, review, and update your sales leads." : "Track each opportunity from first contact to close."}</p>
           </div>
           <div className="sales-heading-actions">
-            {(section === "overview" || section === "pipeline") && <label className="sales-week-filter"><span>WEEK</span><input type="week" value={selectedWeek} onChange={event => setSelectedWeek(event.target.value)} aria-label="Select week for sales metrics" /></label>}
+            {(section === "overview" || section === "pipeline") && <label className="sales-week-filter"><span>WEEK</span><input type="week" value={selectedWeek} onChange={event => setSelectedWeek(event.target.value)} aria-label="Filter leads by week; leave blank to show all weeks" /></label>}
             {section !== "pipeline" && <button className="admin-refresh" type="button" onClick={() => setShowAddLead(true)}><span>＋</span> Add lead</button>}
           </div>
         </section>
 
         {section === "overview" && <>
           <section className="admin-stats sales-stats" aria-label="Sales overview">
-            <article className="admin-stat-card"><span className="admin-stat-icon">♧</span><p>OPEN LEADS</p><strong>{activeLeads.length}</strong><small>Active sales opportunities</small></article>
-            <article className="admin-stat-card"><span className="admin-stat-icon">₹</span><p>PIPELINE VALUE</p><strong>{formatBudget(pipelineValue)}</strong><small>Open opportunities</small></article>
-            <article className="admin-stat-card"><span className="admin-stat-icon">⌂</span><p>VIEWINGS</p><strong>{viewings}</strong><small>At viewing stage</small></article>
-            <article className="admin-stat-card"><span className="admin-stat-icon">✓</span><p>DEALS WON</p><strong>{wonDeals}</strong><small>Closed opportunities</small></article>
+            <article className="admin-stat-card"><span className="admin-stat-icon">♧</span><p>OPEN LEADS</p><strong>{hasLoadedData ? activeLeads.length : "—"}</strong><small>Active sales opportunities</small></article>
+            <article className="admin-stat-card"><span className="admin-stat-icon">₹</span><p>PIPELINE VALUE</p><strong>{hasLoadedData ? formatBudget(pipelineValue) : "—"}</strong><small>Open opportunities</small></article>
+            <article className="admin-stat-card"><span className="admin-stat-icon">⌂</span><p>VIEWINGS</p><strong>{hasLoadedData ? viewings : "—"}</strong><small>At viewing stage</small></article>
+            <article className="admin-stat-card"><span className="admin-stat-icon">✓</span><p>DEALS WON</p><strong>{hasLoadedData ? wonDeals : "—"}</strong><small>Closed opportunities</small></article>
           </section>
 
           <section className="admin-panel sales-pipeline-overview">
@@ -231,7 +264,7 @@ export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRol
               <button className="admin-text-button" type="button" onClick={() => setSection("pipeline")}>View pipeline <span>→</span></button>
             </div>
             <div className="sales-stage-summary">{stages.map((stage, index) => {
-              const count = weeklyLeads.filter(lead => lead.stage === stage).length;
+              const count = hasLoadedData ? leads.filter(lead => lead.stage === stage).length : "—";
               return <button className={`sales-stage-card sales-stage-${stage.toLowerCase()}`} key={stage} type="button" onClick={() => { setStageFilter(stage); setSection("pipeline"); }}>
                 <span className="sales-stage-index">0{index + 1}</span><strong>{stage}</strong><b>{count}</b><small>{count === 1 ? "opportunity" : "opportunities"}</small>
               </button>;
@@ -243,14 +276,18 @@ export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRol
               <div><p className="admin-eyebrow">NEXT STEPS</p><h2>Upcoming follow-ups</h2></div>
               <button className="admin-text-button" type="button" onClick={() => setSection("leads")}>All leads <span>→</span></button>
             </div>
-            <LeadTable leads={activeLeads.slice().sort((a, b) => new Date(a.followUp) - new Date(b.followUp)).slice(0, 4)} onStageChange={updateStage} />
+            {leadsLoading && !leads.length
+              ? <div className="admin-empty" role="status">Loading sales leads...</div>
+              : leadsError
+                ? <div className="admin-empty">Lead data is unavailable.</div>
+                : <LeadTable leads={upcomingFollowUps} onStageChange={updateStage} />}
           </section>
           <p className="admin-disclaimer">Website enquiries and sales leads are shared with authorized staff.</p>
         </>}
 
         {(section === "leads" || section === "pipeline") && <section className="admin-panel sales-leads-panel">
           <div className="admin-panel-heading sales-leads-heading">
-            <div><p className="admin-eyebrow">{section === "pipeline" ? "OPPORTUNITIES BY STAGE" : "SALES DIRECTORY"}</p><h2>{section === "pipeline" ? stageFilter === "all" ? "Open pipeline" : `${stageFilter} leads` : "All leads"} <span>{visibleLeads.length}</span></h2></div>
+            <div><p className="admin-eyebrow">{section === "pipeline" ? "OPPORTUNITIES BY STAGE" : "SALES DIRECTORY"}</p><h2>{section === "pipeline" ? stageFilter === "all" ? "Sales pipeline" : `${stageFilter} leads` : "All leads"} <span>{hasLoadedData ? visibleLeads.length : "—"}</span></h2></div>
             <div className="admin-property-tools">
               <label className="admin-search"><span aria-hidden="true">⌕</span><input value={search} onChange={event => setSearch(event.target.value)} placeholder="Search leads" aria-label="Search leads" /></label>
               <select value={stageFilter} onChange={event => setStageFilter(event.target.value)} aria-label="Filter by pipeline stage">
@@ -258,7 +295,11 @@ export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRol
               </select>
             </div>
           </div>
-          <LeadTable leads={visibleLeads} onStageChange={updateStage} />
+          {leadsLoading && !leads.length
+            ? <div className="admin-empty" role="status">Loading sales leads...</div>
+            : leadsError
+              ? <div className="admin-empty">Lead data is unavailable.</div>
+              : <LeadTable leads={visibleLeads} onStageChange={updateStage} />}
           <p className="admin-table-footnote">Changing a stage updates the shared customer record.</p>
         </section>}
       </div>

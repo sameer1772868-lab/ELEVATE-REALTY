@@ -25,6 +25,10 @@ From the repository root, run `py backend\seed_users.py` to create or update the
 | GET | `/` | public | health check |
 | POST | `/api/login` | public | login, returns token and role |
 | GET | `/api/me` | logged in user | current user details |
+| GET | `/api/leads` | admin, sales, organisation | list shared sales leads |
+| POST | `/api/leads` | admin, sales, organisation | add a sales lead |
+| PATCH | `/api/leads/{id}` | admin, sales, organisation | update a lead's pipeline stage |
+| POST | `/api/enquiries` | public | save a website enquiry and add it to the sales leads |
 | POST | `/api/calculate` | public | shared locality forecast calculation |
 | GET | `/api/growth-forecast?location=Kokapet` | public | growth forecast percent |
 | GET | `/api/localities` | public | locality dropdown and current forecast metadata |
@@ -43,6 +47,8 @@ From the repository root, run `py backend\seed_users.py` to create or update the
 | POST | `/api/report-requests` | public | save a report request and create an admin enquiry |
 
 Forecasts use locality-specific infrastructure, momentum, and supply inputs. Likely values compound locality growth for five years, then fade to the city baseline; low/high cases use the configured margins. Forecasts are unavailable when a locality has zero data points. Kokapet's seeded inputs and drivers are explicitly marked illustrative and exist to verify the sample calculation; replace them with reviewed data before relying on production outputs. Report requests do not generate a PDF.
+
+On startup, existing enquiries are migrated to leads idempotently. A single lead with `source: "test"` is added only when both collections have no data. Forecast report requests also appear in the sales leads list.
 
 ## Deploy on Render
 - Build command: `pip install -r requirements.txt`
