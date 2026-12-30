@@ -519,7 +519,7 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, 
         : propertiesError
           ? <p className="filter-message error" role="alert">{propertiesError}</p>
           : <PropertyGrid properties={shownFeatured} onDetails={onProperty} savedProperties={savedProperties} onSave={onSave} />}
-      {!propertiesLoading && !propertiesError && <p className="filter-message" aria-live="polite">{filterMessage || `${shownFeatured.length} featured properties shown.`}</p>}
+      {!propertiesLoading && !propertiesError && filterMessage && <p className="filter-message" aria-live="polite">{filterMessage}</p>}
     </section>
 
     <section className="video-banner"><img className="video-banner-image" src="/but-not-fit-words.webp" alt="See it before you visit — Every home has a story" /><video className="story-video" id="story-video" ref={storyVideoRef} loop muted preload="metadata" playsInline><source src="/final-video.mp4?v=story-20261222" type="video/mp4" />Your browser does not support embedded videos.</video></section>
