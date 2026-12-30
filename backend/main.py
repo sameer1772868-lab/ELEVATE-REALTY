@@ -304,11 +304,11 @@ class PropertyStatusRequest(BaseModel):
 class EnquiryRequest(BaseModel):
     name: str = Field(min_length=1)
     phone: str = Field(min_length=1)
-    email: str = Field(min_length=1)
-    property_id: Optional[str] = None
-    property_title: Optional[str] = None
+    email: str = ""
+    property_id: str = ""
+    property_title: str = ""
     message: str = ""
-    source: str = Field(min_length=1)
+    source: str = ""
 
 
 class EnquiryStatusRequest(BaseModel):

@@ -110,7 +110,7 @@ function Assistant() {
 
 function PropertyDetailPage({ property, allProperties, propertiesLoading, propertiesError, onProperty, savedProperties, onSave }) {
   const [visitStatus, setVisitStatus] = useState("");
-  const [visitFallback, setVisitFallback] = useState("");
+  const [isVisitSubmitting, setIsVisitSubmitting] = useState(false);
   const [enquiryStatus, setEnquiryStatus] = useState("");
   const [isEnquirySubmitting, setIsEnquirySubmitting] = useState(false);
   const [localForecastYears, setLocalForecastYears] = useState(5);
@@ -159,19 +159,28 @@ function PropertyDetailPage({ property, allProperties, propertiesLoading, proper
     }
   }
 
-  function requestVisit(event) {
+  async function requestVisit(event) {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const message = `Hello Elevate Realty, I would like to schedule a ${formData.get("visitType")} for ${property.title} in ${property.location}. Name: ${formData.get("name")}. Phone: +91 ${formData.get("phone")}. Preferred date: ${formData.get("date")}. Preferred time: ${formData.get("time")}.`;
-    const requestUrl = `https://wa.me/${contactPhone}?text=${encodeURIComponent(message)}`;
-    const visitWindow = window.open(requestUrl, "_blank");
-    if (visitWindow) {
-      visitWindow.opener = null;
-      setVisitFallback("");
-      setVisitStatus("Your visit request is ready in WhatsApp. Send the message to complete it.");
-    } else {
-      setVisitFallback(requestUrl);
-      setVisitStatus("Your browser blocked the new tab. Use the link below to continue.");
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    setVisitStatus("");
+    setIsVisitSubmitting(true);
+    try {
+      await propertyService.submitEnquiry({
+        name: String(formData.get("name") || "").trim(),
+        phone: String(formData.get("phone") || "").trim(),
+        email: "",
+        property_id: property.id,
+        property_title: property.title,
+        message: `Requested a ${String(formData.get("visitType") || "site visit")} for ${property.title} in ${property.location}. Preferred date: ${String(formData.get("date") || "")}. Preferred time: ${String(formData.get("time") || "")}.`,
+        source: "website"
+      });
+      form.reset();
+      setVisitStatus("Visit request submitted successfully.");
+    } catch (error) {
+      setVisitStatus(error?.message || "Server not reachable. Please try again.");
+    } finally {
+      setIsVisitSubmitting(false);
     }
   }
 
@@ -189,7 +198,7 @@ function PropertyDetailPage({ property, allProperties, propertiesLoading, proper
         property_id: property.id,
         property_title: property.title,
         message: String(formData.get("message") || ""),
-        source: "property_details"
+        source: "website"
       });
       form.reset();
       setEnquiryStatus("Enquiry submitted successfully.");
@@ -283,10 +292,10 @@ function PropertyDetailPage({ property, allProperties, propertiesLoading, proper
             <p>Send your details and question to our advisor.</p>
             <form className="property-enquiry-form" onSubmit={sendPropertyEnquiry}>
               <label>Your name<input name="name" autoComplete="name" required /></label>
-              <label>Phone number<input name="phone" type="tel" inputMode="numeric" pattern="[0-9]{10}" minLength="10" maxLength="10" autoComplete="tel-national" placeholder="10-digit number" required /></label>
-              <label>Email address<input name="email" type="email" autoComplete="email" required /></label>
+              <label>Phone number<input name="phone" type="tel" pattern="(?:\+91(?:\s|-)?)?(?=(?:\D*\d){10,15}\D*$)(?:\d|\s|-)+" maxLength="18" autoComplete="tel" placeholder="+91 98765 43210" required /></label>
+              <label>Email address<input name="email" type="email" autoComplete="email" /></label>
               <label className="property-enquiry-message">Your question<textarea name="message" rows="3" placeholder="Ask about availability, floor plans, amenities, or anything else." /></label>
-              <button type="submit" disabled={isEnquirySubmitting}>{isEnquirySubmitting ? "Submitting..." : "Submit enquiry"}</button>
+              <button type="submit" disabled={isEnquirySubmitting}>{isEnquirySubmitting ? "Sending..." : "Submit enquiry"}</button>
               {enquiryStatus && <p className="property-enquiry-status" role="status">{enquiryStatus}</p>}
             </form>
             <small className="property-enquiry-note">Your details will be shared with an Elevate Realty advisor.</small>
@@ -297,7 +306,7 @@ function PropertyDetailPage({ property, allProperties, propertiesLoading, proper
           <p className="visit-card-copy">Free site visit or virtual tour — usually confirmed within 2 hours.</p>
           <form className="visit-request-form" onSubmit={requestVisit}>
             <input name="name" type="text" autoComplete="name" placeholder="Your Name" aria-label="Your name" required />
-            <input name="phone" type="tel" inputMode="numeric" autoComplete="tel-national" pattern="[0-9]{10}" minLength="10" maxLength="10" placeholder="Phone (10 digits)" aria-label="Phone number (10 digits)" title="Enter your 10-digit mobile number" required />
+            <input name="phone" type="tel" autoComplete="tel" pattern="(?:\+91(?:\s|-)?)?(?=(?:\D*\d){10,15}\D*$)(?:\d|\s|-)+" maxLength="18" placeholder="+91 98765 43210" aria-label="Phone number" title="Enter a 10 to 15 digit phone number" required />
             <div className="visit-date-time">
               <input name="date" type="date" min={minVisitDate} aria-label="Preferred visit date" required />
               <select name="time" aria-label="Preferred visit time" defaultValue="10:00 AM">
@@ -308,9 +317,8 @@ function PropertyDetailPage({ property, allProperties, propertiesLoading, proper
               <option value="site visit">Site visit</option>
               <option value="virtual tour">Virtual tour</option>
             </select>
-            <button type="submit">Request Visit</button>
+            <button type="submit" disabled={isVisitSubmitting}>{isVisitSubmitting ? "Sending..." : "Request Visit"}</button>
             {visitStatus && <p className="visit-request-status" role="status">{visitStatus}</p>}
-            {visitFallback && <a className="visit-fallback-link" href={visitFallback} target="_blank" rel="noreferrer">Continue in WhatsApp ↗</a>}
           </form>
           <div className="property-quick-contact">
             <a className="property-call-link" href={whatsappLink} target="_blank" rel="noreferrer">Ask about this property on WhatsApp ↗</a>
