@@ -1,0 +1,15 @@
+:root {
+  --brand-teal: #317a8b;
+  --brand-green: #5e9918;
+  --brand-paper: #f8f7f4;
+  --brand-ink: #20251f;
+  --brand-gold: #b69a65;
+  --font-body: 17px;
+  --line-height-body: 1.6;
+}
+
+@media (max-width: 768px) {
+  :root {
+    --font-body: 15px;
+  }
+}
