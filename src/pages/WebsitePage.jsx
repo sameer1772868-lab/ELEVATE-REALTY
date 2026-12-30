@@ -358,25 +358,29 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
       (submittedFilters.budget === "all" || (submittedFilters.budget === "under1" && property.value < 1) || (submittedFilters.budget === "1to2" && property.value >= 1 && property.value <= 2) || (submittedFilters.budget === "above2" && property.value > 2))
     )
     : featured;
-  const forecastGraphData = growthForecast ? [
-    { years: 1, growth: growthForecast.growth_1yr },
-    { years: 3, growth: growthForecast.growth_3yr },
-    { years: 5, growth: growthForecast.growth_5yr }
-  ] : [];
-  const forecastGraphYearsMax = Math.max(20, ...forecastGraphData.map(point => point.years));
-  const forecastGraphMax = forecastGraphData.length ? Math.max(...forecastGraphData.map(point => point.growth)) * 1.1 : 1;
+  const forecastGraphData = growthForecast?.scenarios || [];
+  const forecastGraphMax = forecastGraphData.length
+    ? Math.max(...forecastGraphData.map(point => point.value_high)) * 1.12
+    : 1;
   const forecastGraphTop = 28;
   const forecastGraphBottom = 320;
   const forecastGraphLeft = 96;
   const forecastGraphRight = 1060;
   const forecastGraphY = value => forecastGraphBottom - (value / forecastGraphMax) * (forecastGraphBottom - forecastGraphTop);
-  const forecastGraphX = years => forecastGraphLeft + (years / forecastGraphYearsMax) * (forecastGraphRight - forecastGraphLeft);
-  const forecastGraphLikelyPoints = forecastGraphData.map(point => `${forecastGraphX(point.years)},${forecastGraphY(point.growth)}`).join(" ");
+  const forecastGraphX = years => forecastGraphLeft + (years / 20) * (forecastGraphRight - forecastGraphLeft);
+  const forecastGraphLikelyPoints = forecastGraphData.map(point => `${forecastGraphX(point.years)},${forecastGraphY(point.likely_value)}`).join(" ");
   const forecastGraphRangePoints = forecastGraphData.length ? [
-    ...forecastGraphData.map(point => `${forecastGraphX(point.years)},${forecastGraphY(0)}`),
-    ...forecastGraphData.slice().reverse().map(point => `${forecastGraphX(point.years)},${forecastGraphY(point.growth)}`)
+    ...forecastGraphData.map(point => `${forecastGraphX(point.years)},${forecastGraphY(point.value_high)}`),
+    ...forecastGraphData.slice().reverse().map(point => `${forecastGraphX(point.years)},${forecastGraphY(point.value_low)}`)
   ].join(" ") : "";
-  const formatForecastAxisPrice = value => `${Number(value).toFixed(1)}%`;
+  const forecastGraphSelectedYear = forecastGraphData.length
+    ? forecastGraphData.reduce((nearest, point) =>
+      Math.abs(point.years - Number(forecastYears)) < Math.abs(nearest.years - Number(forecastYears))
+        ? point
+        : nearest
+    ).years
+    : null;
+  const formatForecastAxisPrice = value => value === 0 ? "₹0 L" : formatRupeeAmount(value);
 
   async function calculateGrowthForecast() {
     const requestId = ++forecastRequestId.current;
@@ -557,9 +561,9 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
             </div>
           </div>
           <section className="forecast-scenario-chart" aria-labelledby="scenario-chart-heading">
-            <div className="forecast-scenario-heading"><div><p className="eyebrow">VALUE SCENARIOS</p><h3 id="scenario-chart-heading">Value over {forecastGraphYearsMax} years</h3><p>Line shows the likely value. Shading shows the low to high range. Illustrative.</p></div></div>
+            <div className="forecast-scenario-heading"><div><p className="eyebrow">VALUE SCENARIOS</p><h3 id="scenario-chart-heading">Value over 20 years</h3><p>Line shows the likely value. Shading shows the low to high range. Illustrative.</p></div></div>
             <svg key={forecastAnimationKey} viewBox="0 0 1100 390" role="img" aria-labelledby="scenario-chart-title scenario-chart-description" preserveAspectRatio="xMidYMid meet">
-              <title id="scenario-chart-title">Property value over {forecastGraphYearsMax} years</title>
+              <title id="scenario-chart-title">Property value over 20 years</title>
               <desc id="scenario-chart-description">A line shows likely property values over time; the shaded area shows the low-to-high range.</desc>
               {[0, 1 / 3, 2 / 3, 1].map(fraction => {
                 const y = forecastGraphY(forecastGraphMax * fraction);
@@ -568,13 +572,13 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
               <polygon points={forecastGraphRangePoints} className="forecast-range-area" />
               <polyline points={forecastGraphLikelyPoints} className="forecast-likely-line" />
               {forecastGraphData.map((point, index) => {
-                const isSelected = point.years === Number(forecastYears);
-                const isFinal = point.years === forecastGraphYearsMax;
-                  return <g key={point.years} role="img" tabIndex={0} aria-label={`${point.years} years: ${point.growth}% growth`}>
-                    <title>{`${point.years} years — ${point.growth}% growth`}</title>
-                    <circle cx={forecastGraphX(point.years)} cy={forecastGraphY(point.growth)} r={isSelected ? 7 : 4} className={isSelected ? "forecast-likely-point selected" : "forecast-likely-point"} style={{ animationDelay: `${index * 90}ms` }} />
-                    {(isSelected || (isFinal && !isSelected)) && <text x={forecastGraphX(point.years)} y={forecastGraphY(point.growth) - 16} textAnchor="middle" className="forecast-value-label">{point.growth}%</text>}
-                    <text x={forecastGraphX(point.years)} y={forecastGraphBottom + 28} textAnchor="middle" className="forecast-axis-label">{`${point.years}y`}</text>
+                const isSelected = point.years === forecastGraphSelectedYear;
+                  return <g key={point.years} role="img" tabIndex={0} aria-label={`${point.label}: likely value ${formatRupeeAmount(point.likely_value)}`}>
+                    <title>{`${point.label} — likely ${formatRupeeAmount(point.likely_value)}, range ${formatRupeeAmount(point.value_low)} to ${formatRupeeAmount(point.value_high)}`}</title>
+                    <circle cx={forecastGraphX(point.years)} cy={forecastGraphY(point.likely_value)} r={isSelected ? 7 : 4} className={isSelected ? "forecast-likely-point selected" : "forecast-likely-point"} style={{ animationDelay: `${index * 90}ms`, fill: isSelected ? "var(--brand-green)" : "#fff", stroke: "var(--brand-teal)" }} />
+                    {isSelected && <text x={forecastGraphX(point.years)} y={forecastGraphY(point.likely_value) - 16} textAnchor="middle" className="forecast-value-label">{formatRupeeAmount(point.likely_value)}</text>}
+                    {point.years === 20 && <text x={forecastGraphX(point.years) + 12} y={forecastGraphY(point.likely_value) + 5} textAnchor="start" className="forecast-value-label">{formatRupeeAmount(point.likely_value)}</text>}
+                    <text x={forecastGraphX(point.years)} y={forecastGraphBottom + 28} textAnchor="middle" className="forecast-axis-label">{point.label}</text>
                 </g>;
               })}
               <line x1={forecastGraphLeft} x2={forecastGraphLeft} y1={forecastGraphTop} y2={forecastGraphBottom} className="forecast-axis-line" />

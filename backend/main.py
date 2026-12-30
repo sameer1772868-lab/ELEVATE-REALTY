@@ -308,6 +308,29 @@ async def calculate(request: CalculationRequest):
     value_low = total_price * (1 + (annual_growth_percent - 2) / 100) ** years
     value_high = total_price * (1 + (annual_growth_percent + 2) / 100) ** years
     monthly_rent = total_price * 0.03 / 12
+    scenarios = []
+    for scenario_years, label in (
+        (0, "Today"),
+        (3, "3y"),
+        (5, "5y"),
+        (7, "7y"),
+        (10, "10y"),
+        (15, "15y"),
+        (20, "20y"),
+    ):
+        scenarios.append({
+            "years": scenario_years,
+            "label": label,
+            "likely_value": round(
+                total_price * (1 + annual_growth_percent / 100) ** scenario_years, 2
+            ),
+            "value_low": round(
+                total_price * (1 + (annual_growth_percent - 2) / 100) ** scenario_years, 2
+            ),
+            "value_high": round(
+                total_price * (1 + (annual_growth_percent + 2) / 100) ** scenario_years, 2
+            ),
+        })
 
     return {
         "total_price": total_price,
@@ -328,6 +351,7 @@ async def calculate(request: CalculationRequest):
         "growth_1yr": round(annual_growth_percent, 2),
         "growth_3yr": round(((1 + annual_growth_percent / 100) ** 3 - 1) * 100, 2),
         "growth_5yr": round(((1 + annual_growth_percent / 100) ** 5 - 1) * 100, 2),
+        "scenarios": scenarios,
     }
 
 
