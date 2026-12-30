@@ -215,3 +215,17 @@
 .admin-save-button{border-radius:8px;box-shadow:0 5px 14px #317a8b20}
 .admin-private-notice{border-color:#dbe8e8;border-radius:14px;box-shadow:0 12px 36px #317a8b10}
 .admin-profile-mark{border-radius:8px}
+
+.admin-enquiry-table th,.admin-properties-panel .admin-table th{font-size:12px;letter-spacing:.5px;font-weight:600}
+.admin-enquiry-table td,.admin-properties-panel .admin-table td{padding-top:18px;padding-bottom:18px}
+.admin-enquiry-table td{font-size:14px;line-height:1.5}
+.admin-enquiry-table td:first-child strong,.admin-properties-panel .admin-table td:first-child strong{font-size:15px;font-weight:600}
+.admin-enquiry-table td:first-child .admin-enquiry-contact{font-size:13.5px;line-height:1.5}
+.admin-enquiry-table td:first-child .admin-enquiry-message{width:420px;max-width:420px;font-size:13.5px;line-height:1.55}
+.admin-enquiry-table .admin-record-status{padding:4px 10px;font-size:12.5px}
+.admin-enquiry-table .admin-row-action,.admin-properties-panel .admin-row-action{font-size:13.5px;font-weight:600}
+.admin-enquiries-panel .admin-enquiry-count{font-size:13px}
+.admin-enquiries-panel .admin-enquiry-footnote{font-size:14px}
+.admin-properties-panel .admin-table td{font-size:14px;line-height:1.5}
+.admin-properties-panel .admin-table td:first-child span,.admin-properties-panel .admin-table td small,.admin-properties-panel .admin-table .admin-mode,.admin-properties-panel .admin-table .admin-record-status{font-size:13.5px}
+.admin-properties-panel .admin-table td:first-child span{line-height:1.5}

@@ -88,11 +88,11 @@ function PropertyTable({ properties, onToggleStatus }) {
 function EnquiryTable({ enquiries, onSetStatus }) {
   if (!enquiries.length) return <div className="admin-empty">No enquiries yet.</div>;
   return <div className="admin-table-scroll">
-    <table className="admin-table admin-lead-table">
+    <table className="admin-table admin-lead-table admin-enquiry-table">
       <thead><tr><th>Contact</th><th>Interest</th><th>Property</th><th>Received</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>{enquiries.map(enquiry => (
         <tr key={enquiry.id}>
-          <td><strong>{enquiry.name}</strong><span>{enquiry.phone} · {enquiry.email}<br />{enquiry.message}</span></td>
+          <td><strong>{enquiry.name}</strong><span className="admin-enquiry-contact">{enquiry.phone} · {enquiry.email}</span><span className="admin-enquiry-message">{enquiry.message}</span></td>
           <td>{enquiry.source}</td><td>{enquiry.property_title || "General enquiry"}</td><td>{formatDate(enquiry.created_at)}</td>
           <td><span className={`admin-record-status ${enquiry.status === "New" ? "pending" : "reviewed"}`}>{enquiry.status}</span></td>
           <td><button className="admin-row-action" type="button" onClick={() => onSetStatus(enquiry.id, enquiry.status === "New" ? "Contacted" : enquiry.status === "Contacted" ? "Closed" : "New")}>{enquiry.status === "New" ? "Mark contacted" : enquiry.status === "Contacted" ? "Close" : "Reopen"}</button></td>
@@ -605,10 +605,10 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
           <p className="admin-table-footnote">Status changes apply to the live website listings.</p>
         </section>}
 
-        {section === "enquiries" && <section className="admin-panel admin-records-panel">
-          <div className="admin-panel-heading"><div><p className="admin-eyebrow">CUSTOMER INBOX</p><h2>Buyer enquiries <span>{newEnquiries.length} new</span></h2></div></div>
+        {section === "enquiries" && <section className="admin-panel admin-records-panel admin-enquiries-panel">
+          <div className="admin-panel-heading"><div><p className="admin-eyebrow">CUSTOMER INBOX</p><h2>Buyer enquiries <span className="admin-enquiry-count">{newEnquiries.length} new</span></h2></div></div>
           {enquiriesLoading ? <div className="admin-empty">Loading enquiries...</div> : enquiriesError ? <div className="admin-form-error" role="alert">{enquiriesError}</div> : <EnquiryTable enquiries={enquiries} onSetStatus={updateEnquiryStatus} />}
-          <p className="admin-table-footnote">Customer messages are visible only to authorized staff.</p>
+          <p className="admin-table-footnote admin-enquiry-footnote">Customer messages are visible only to authorized staff.</p>
         </section>}
 
         {section === "owners" && <section className="admin-panel admin-records-panel">
