@@ -222,6 +222,7 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
     if (status === 401 || status === 403) {
       localStorage.removeItem("authToken");
       localStorage.removeItem("userRole");
+      localStorage.removeItem("user");
       localStorage.removeItem("activeWorkspace");
       localStorage.removeItem("elevate_session");
       navigate("/login", { replace: true, state: { message: "Session expired, please login again" } });

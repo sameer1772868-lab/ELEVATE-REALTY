@@ -703,7 +703,7 @@ async def login(request: Request, credentials: LoginRequest):
         password_valid = False
 
     role = user.get("role")
-    if not password_valid or role not in {"admin", "sales", "organization"}:
+    if not password_valid or role not in {"admin", "sales", "organization", "organisation"}:
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     user_id = str(user["_id"])
@@ -1109,7 +1109,7 @@ async def create_admin_user(request: AdminUserRequest, user=Depends(require_admi
     email = request.email.strip().lower()
     if not email or not request.password:
         raise HTTPException(status_code=400, detail="Email and password are required.")
-    if request.role not in {"admin", "sales", "organization"}:
+    if request.role not in {"admin", "sales", "organization", "organisation"}:
         raise HTTPException(status_code=400, detail="Invalid role")
     if await database["users"].find_one({"email": email}, {"_id": 1}):
         raise HTTPException(status_code=400, detail="Email already exists")

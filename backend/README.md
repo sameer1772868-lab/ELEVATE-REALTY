@@ -4,19 +4,19 @@ Python FastAPI + MongoDB backend for Elevate Realty frontend.
 ## Setup
 - Create `.env` file from `.env.example` and paste your MongoDB Atlas URL
 - `pip install -r requirements.txt`
-- `python seed_users.py`
+- `py seed_users.py`
 - `uvicorn main:app --reload --port 8000`
 - Open http://localhost:8000 to check status
 
-## Test Users
+## Workspace users
 
-| Email | Password | Role |
+| Email | Role | Sign-in destination |
 | --- | --- | --- |
-| admin@elevaterealty.in | Admin@123 | admin |
-| sales@elevaterealty.in | Sales@123 | sales |
-| org@elevaterealty.in | Org@123 | organization |
+| admin@elevaterealty.in | admin | `/admin` |
+| sales@elevaterealty.in | sales | `/sales` |
+| organisation@elevaterealty.in | organisation | `/organisation` |
 
-Note: change passwords before production.
+From the repository root, run `py backend\seed_users.py` to create or update the Sales and Organisation accounts. Their bcrypt password hashes are stored in `seed_users.py`; the seed does not modify the existing admin account or its password.
 
 ## APIs
 

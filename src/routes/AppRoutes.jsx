@@ -27,6 +27,8 @@ export default function AppRoutes() {
         <Route path="/property/:id" element={<PropertyDetailsPage />} />
         <Route path="/rent" element={<Rent />} />
         <Route path="/sell" element={<Sell />} />
+        <Route path="/organisation" element={<ProtectedRoute role="organisation"><Organization /></ProtectedRoute>} />
+        <Route path="/organisation/*" element={<ProtectedRoute role="organisation"><Organization /></ProtectedRoute>} />
         <Route path="/organization" element={<ProtectedRoute role="organization"><Organization /></ProtectedRoute>} />
         <Route path="/organization/*" element={<ProtectedRoute role="organization"><Organization /></ProtectedRoute>} />
         <Route path="/admin" element={<ProtectedRoute role="admin"><Admin /></ProtectedRoute>} />
@@ -41,6 +43,7 @@ export default function AppRoutes() {
         <Route path="/property.html" element={<PropertyDetailsPage />} />
         <Route path="/rent.html" element={<Rent />} />
         <Route path="/sell.html" element={<Sell />} />
+        <Route path="/organisation.html" element={<ProtectedRoute role="organisation"><Organization /></ProtectedRoute>} />
         <Route path="/organization.html" element={<ProtectedRoute role="organization"><Organization /></ProtectedRoute>} />
         <Route path="/admin.html" element={<ProtectedRoute role="admin"><Admin /></ProtectedRoute>} />
         <Route path="/sales.html" element={<ProtectedRoute role="sales"><Sales /></ProtectedRoute>} />

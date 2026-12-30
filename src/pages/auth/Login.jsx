@@ -78,6 +78,7 @@ export default function Login() {
       try {
         localStorage.setItem("authToken", data.token);
         localStorage.setItem("userRole", data.role);
+        localStorage.setItem("user", JSON.stringify({ email: normalizedEmail, role: data.role }));
         localStorage.setItem("activeWorkspace", data.role);
         localStorage.setItem("elevate_session", JSON.stringify({
           email: normalizedEmail,

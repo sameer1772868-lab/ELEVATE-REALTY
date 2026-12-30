@@ -1,7 +1,6 @@
 import os
 from datetime import datetime, timezone
 
-import bcrypt
 from dotenv import load_dotenv
 from pymongo import MongoClient
 
@@ -12,26 +11,33 @@ MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
 MONGO_DB = os.getenv("MONGO_DB", "elevate_realty")
 
 SEED_USERS = [
-    ("admin@elevaterealty.in", "Admin@123", "admin"),
-    ("sales@elevaterealty.in", "Sales@123", "sales"),
-    ("org@elevaterealty.in", "Org@123", "organization"),
+    {
+        "email": "sales@elevaterealty.in",
+        "password_hash": "$2b$12$dC44T8b0eJntuBxbrgMie.7EOQf7ueToSjOqVw24/BXzUx/38W96y",
+        "role": "sales",
+        "name": "Sales Team",
+    },
+    {
+        "email": "organisation@elevaterealty.in",
+        "password_hash": "$2b$12$6mml/k8Of9p7oTvVNwEKzOaPaNomdIGyzVXXCef5Yz5azyGHN.ihC",
+        "role": "organisation",
+        "name": "Organisation",
+    },
 ]
 
 
 def main():
     with MongoClient(MONGO_URI) as client:
         users = client[MONGO_DB]["users"]
-        for email, password, role in SEED_USERS:
-            password_hash = bcrypt.hashpw(
-                password.encode("utf-8"),
-                bcrypt.gensalt(),
-            ).decode("utf-8")
+        for seed_user in SEED_USERS:
+            email = seed_user["email"]
             users.update_one(
                 {"email": email},
                 {
                     "$set": {
-                        "password_hash": password_hash,
-                        "role": role,
+                        "password_hash": seed_user["password_hash"],
+                        "role": seed_user["role"],
+                        "name": seed_user["name"],
                         "is_active": True,
                     },
                     "$setOnInsert": {
@@ -41,7 +47,7 @@ def main():
                 },
                 upsert=True,
             )
-            print(f"{email} {role}")
+            print(f"{email} {seed_user['role']}")
 
     print("Done - users saved in MongoDB")
 
