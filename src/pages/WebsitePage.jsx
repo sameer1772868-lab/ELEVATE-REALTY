@@ -23,6 +23,68 @@ const heroSlides = [
   "https://images.unsplash.com/photo-1600566753086-00f18fb6b3ea?auto=format&fit=crop&w=2000&q=85",
   "https://images.unsplash.com/photo-1600210492486-724fe5c67fb0?auto=format&fit=crop&w=2000&q=85"
 ];
+const fallbackForecastLocalities = {
+  "financial district": { annualGrowth: 9.0, rentalYield: 3.2 },
+  gachibowli: { annualGrowth: 8.5, rentalYield: 3.1 },
+  "hitec city": { annualGrowth: 8.0, rentalYield: 3.4 },
+  kokapet: { annualGrowth: 9.5, rentalYield: 3.0 },
+  kondapur: { annualGrowth: 7.8, rentalYield: 3.3 },
+  narsingi: { annualGrowth: 9.2, rentalYield: 2.9 },
+  tellapur: { annualGrowth: 10.0, rentalYield: 2.8 }
+};
+const forecastScenarioYears = [[0, "Today"], [3, "3y"], [5, "5y"], [7, "7y"], [10, "10y"], [15, "15y"], [20, "20y"]];
+
+function createFallbackForecast(locality, amount, type, years, lastUpdated) {
+  const normalizedLocality = locality.trim().toLowerCase();
+  const assumptions = fallbackForecastLocalities[normalizedLocality];
+  if (!assumptions) return null;
+
+  const valueAt = (targetYears, annualGrowth) => Number(
+    (amount * (1 + annualGrowth / 100) ** targetYears).toFixed(2)
+  );
+  const likelyValue = valueAt(years, assumptions.annualGrowth);
+  const valueLow = valueAt(years, assumptions.annualGrowth - 1.5);
+  const valueHigh = valueAt(years, assumptions.annualGrowth + 1.5);
+  const monthlyRent = Number((amount * assumptions.rentalYield / 100 / 12).toFixed(2));
+
+  return {
+    available: true,
+    locality,
+    amount,
+    type,
+    years,
+    annual_growth_percent: assumptions.annualGrowth,
+    confidence: "Low",
+    last_updated: lastUpdated,
+    likely_value: likelyValue,
+    value_low: valueLow,
+    value_high: valueHigh,
+    growth_amount: Number((likelyValue - amount).toFixed(2)),
+    forecast_percent: Number(((likelyValue / amount - 1) * 100).toFixed(2)),
+    monthly_rent: monthlyRent,
+    rental_yield_percent: assumptions.rentalYield,
+    total_rent: Number((monthlyRent * 12 * years).toFixed(2)),
+    value_plus_rent: Number((likelyValue + monthlyRent * 12 * years).toFixed(2)),
+    scenarios: forecastScenarioYears.map(([scenarioYears, label]) => ({
+      years: scenarioYears,
+      label,
+      likely_value: valueAt(scenarioYears, assumptions.annualGrowth),
+      value_low: valueAt(scenarioYears, assumptions.annualGrowth - 1.5),
+      value_high: valueAt(scenarioYears, assumptions.annualGrowth + 1.5)
+    })),
+    drivers: [],
+    is_illustrative: true
+  };
+}
+
+function hasUsableForecast(result) {
+  return result?.available === true &&
+    ["annual_growth_percent", "likely_value", "value_low", "value_high", "monthly_rent", "rental_yield_percent", "value_plus_rent"]
+      .every(field => Number.isFinite(result[field])) &&
+    Array.isArray(result.scenarios) &&
+    result.scenarios.length > 0;
+}
+
 function navigateToSection(sectionId, navigate) {
   const section = document.getElementById(sectionId);
   if (section) {
@@ -409,7 +471,9 @@ function HomePage({
     : null;
   const formatForecastValue = value => `₹${(Number(value) / 10000000).toFixed(2)} Cr`;
   const formatForecastAxisPrice = formatForecastValue;
-  const selectedLocality = localities.find(locality => locality.name === investmentLocation);
+  const selectedLocality = localities.find(locality =>
+    locality.name.trim().toLowerCase() === investmentLocation.trim().toLowerCase()
+  );
   const lastUpdated = growthForecast?.last_updated || selectedLocality?.last_updated;
   const forecastDate = lastUpdated
     ? new Date(lastUpdated).toLocaleDateString("en-IN")
@@ -447,12 +511,20 @@ function HomePage({
         years: Number(forecastYears)
       });
       if (requestId === forecastRequestId.current) {
-        setGrowthForecast(result);
+        setGrowthForecast(hasUsableForecast(result)
+          ? result
+          : createFallbackForecast(investmentLocation, Number(investmentAmount), investmentType, Number(forecastYears), selectedLocality?.last_updated) || result);
         setForecastAnimationKey(previous => previous + 1);
       }
     } catch (error) {
       if (requestId === forecastRequestId.current) {
-        setGrowthForecastError(error?.message || "Unable to load the forecast. Please try again.");
+        const fallback = createFallbackForecast(investmentLocation, Number(investmentAmount), investmentType, Number(forecastYears), selectedLocality?.last_updated);
+        if (fallback) {
+          setGrowthForecast(fallback);
+          setForecastAnimationKey(previous => previous + 1);
+        } else {
+          setGrowthForecastError(error?.message || "Unable to load the forecast. Please try again.");
+        }
       }
     } finally {
       if (requestId === forecastRequestId.current) setGrowthForecastLoading(false);
@@ -665,7 +737,7 @@ function HomePage({
                 {!localitiesError && growthForecast?.available === false && <p role="status">Locality data is being updated.</p>}
                 {growthForecastLoading && <p role="status">Updating illustrative forecast...</p>}
                 {growthForecastError && <p className="forecast-summary-highlight" role="alert">{growthForecastError}</p>}
-                {growthForecast?.available && <p>Estimated annual growth: <span className="forecast-summary-highlight">{Number(growthForecast.annual_growth_percent).toFixed(2)}%</span> · {investmentLocation}</p>}
+                {growthForecast?.available && <p>Estimated annual growth: <span className="forecast-summary-highlight">{Number(growthForecast.annual_growth_percent).toFixed(2)}%</span> - {investmentLocation}</p>}
               </div>
             </div>
             {growthForecast?.available && <div className="forecast-summary-metrics forecast-value-range">
