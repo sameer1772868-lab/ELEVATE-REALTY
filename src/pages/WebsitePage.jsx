@@ -474,10 +474,6 @@ function HomePage({
   const selectedLocality = localities.find(locality =>
     locality.name.trim().toLowerCase() === investmentLocation.trim().toLowerCase()
   );
-  const lastUpdated = growthForecast?.last_updated || selectedLocality?.last_updated;
-  const forecastDate = lastUpdated
-    ? new Date(lastUpdated).toLocaleDateString("en-IN")
-    : "[last_updated date]";
 
   useEffect(() => {
     if (!localities.length) return;
@@ -778,7 +774,6 @@ function HomePage({
           </section> : <p className="filter-message" role="status">{growthForecast?.available === false ? "Forecast hidden while locality data is being updated." : "The illustrative forecast graph will appear when data is available."}</p>}
         </div>
       </div>
-      <p className="forecast-disclaimer">Estimates are based on past price trends, announced infrastructure and market data as of {forecastDate}. They are illustrative, not a guarantee of future value or returns. Property prices can fall as well as rise. Please consult an advisor and verify independently before investing. Elevate Realty, TG RERA Reg. No. [number].</p>
     </section>
 
     <section className="section packages-section" id="management-packages">
