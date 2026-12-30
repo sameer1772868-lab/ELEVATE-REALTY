@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { sellRates, typeFactors } from "../data/sell.js";
 import { calculateProperty } from "../services/calculationService.js";
 
@@ -7,6 +7,8 @@ export default function SellPage() {
   const [calculation, setCalculation] = useState(null);
   const [isCalculating, setIsCalculating] = useState(false);
   const [calculationError, setCalculationError] = useState("");
+  const calculationRequestId = useRef(0);
+  const hasInitializedValuation = useRef(false);
   const [listings, setListings] = useState([]);
   const [sellStatus, setSellStatus] = useState("");
   const [isSubmittingListing, setIsSubmittingListing] = useState(false);
@@ -14,34 +16,47 @@ export default function SellPage() {
   const [photoError, setPhotoError] = useState(false);
 
   function formatIndianAmount(value) {
+    if (value === null || value === undefined || value === "") return "—";
     const amount = Number(value);
     return Number.isFinite(amount)
       ? `₹${amount.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`
-      : "₹0";
+      : "—";
   }
 
   function setValuationField(field, value) {
     setValuation(previous => ({ ...previous, [field]: value }));
   }
 
-  async function handleCalculateProperty(event) {
-    event.preventDefault();
+  async function handleCalculateProperty() {
+    const requestId = ++calculationRequestId.current;
     setIsCalculating(true);
     setCalculationError("");
     setCalculation(null);
+    const { propertyPrice: price, area, location, type } = valuation;
     try {
-      setCalculation(await calculateProperty({
-        property_price: Number(valuation.propertyPrice || 0),
-        area_sqft: Number(valuation.area),
-        location: valuation.location,
-        type: valuation.type
-      }));
-    } catch (error) {
-      setCalculationError(error?.message || "Server not reachable. Please try again.");
+      const result = await calculateProperty({
+        property_price: Number(price),
+        area_sqft: Number(area),
+        location,
+        type
+      });
+      if (requestId === calculationRequestId.current) setCalculation(result);
+    } catch {
+      if (requestId === calculationRequestId.current) {
+        setCalculationError("Server not reachable. Please try again.");
+      }
     } finally {
-      setIsCalculating(false);
+      if (requestId === calculationRequestId.current) setIsCalculating(false);
     }
   }
+
+  useEffect(() => {
+    if (!hasInitializedValuation.current) {
+      hasInitializedValuation.current = true;
+      return;
+    }
+    handleCalculateProperty();
+  }, [valuation.propertyPrice, valuation.area, valuation.location, valuation.type]);
 
   function handlePhotoChange(event) {
     const files = event.target.files;

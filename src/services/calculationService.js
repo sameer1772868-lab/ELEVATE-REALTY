@@ -1,31 +1,43 @@
 const API_BASE = import.meta.env.VITE_API_BASE;
+const SERVER_UNREACHABLE_MESSAGE = "Server not reachable. Please try again.";
 
-export async function calculateProperty(payload) {
+console.log("API_BASE:", API_BASE);
+
+async function fetchApiResponse(url, options, label) {
+  let response;
   try {
-    const response = await fetch(`${API_BASE}/api/calculate`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload)
-    });
-
-    if (!response.ok) throw new Error("Calculation service unavailable");
-    return await response.json();
+    response = await fetch(url, options);
   } catch (error) {
-    if (error instanceof TypeError) throw new Error("Server not reachable. Please try again.");
+    if (error instanceof TypeError) throw new Error(SERVER_UNREACHABLE_MESSAGE);
+    throw error;
+  }
+
+  if (!response.ok) throw new Error(SERVER_UNREACHABLE_MESSAGE);
+
+  try {
+    const result = await response.json();
+    console.log(`${label} response:`, result);
+    return result;
+  } catch (error) {
+    if (error instanceof TypeError || error instanceof SyntaxError) {
+      throw new Error(SERVER_UNREACHABLE_MESSAGE);
+    }
     throw error;
   }
 }
 
-export async function getGrowthForecast(location) {
-  try {
-    const response = await fetch(
-      `${API_BASE}/api/growth-forecast?location=${encodeURIComponent(location)}`
-    );
+export async function calculateProperty(payload) {
+  return fetchApiResponse(`${API_BASE}/api/calculate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  }, "Calculation API");
+}
 
-    if (!response.ok) throw new Error("Calculation service unavailable");
-    return await response.json();
-  } catch (error) {
-    if (error instanceof TypeError) throw new Error("Server not reachable. Please try again.");
-    throw error;
-  }
+export async function getGrowthForecast(location) {
+  return fetchApiResponse(
+    `${API_BASE}/api/growth-forecast?location=${encodeURIComponent(location)}`,
+    undefined,
+    "Growth forecast API"
+  );
 }
