@@ -98,7 +98,7 @@ function AddLeadDialog({ onClose, onAdd }) {
       <button className="admin-modal-close" type="button" aria-label="Close dialog" onClick={onClose}>×</button>
       <p className="admin-eyebrow">SHARED SALES PIPELINE</p>
       <h2 id="sales-add-title">Add a lead</h2>
-      <p className="admin-modal-copy">The lead will be added to the local demo pipeline.</p>
+      <p className="admin-modal-copy">The lead will be added to this dashboard.</p>
       <form className="admin-property-form" onSubmit={submit}>
         <label>Lead name<input name="name" required maxLength="100" placeholder="Enter a name" /></label>
         <label>Email address<input name="email" type="email" required maxLength="254" placeholder="name@example.invalid" /></label>
@@ -201,7 +201,7 @@ export default function SalesDashboard({ onLogout, onSwitchWorkspace, currentRol
       </header>
 
       <div className="admin-content">
-        <div className="admin-demo-banner"><span>LOCAL WORKSPACE</span> Leads and website enquiries for this browser session.</div>
+        <div className="admin-demo-banner"><span>SALES WORKSPACE</span> Leads and website enquiries tracked in this dashboard.</div>
         {storageMessage && <div className="admin-alert" role="alert"><span>!</span><p>{storageMessage}</p></div>}
         {notice && <div className="admin-toast" role="status">{notice}</div>}
 

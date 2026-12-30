@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { formatPrice, formatRupeeAmount } from "../../utils/format.js";
 import "../../styles/admin.css";
 
 const navigation = [
@@ -11,9 +12,9 @@ const navigation = [
 ];
 
 function priceLabel(property) {
-  if (property.priceLabel) return property.priceLabel;
   const price = Number(property.price);
-  return Number.isFinite(price) ? `₹${price.toLocaleString("en-IN")}` : "Price unavailable";
+  if (!Number.isFinite(price)) return "Price unavailable";
+  return property.listing === "Rent" ? formatRupeeAmount(price) : formatPrice(price);
 }
 
 function formatDate(value) {
@@ -31,10 +32,10 @@ function PropertyTable({ properties, onToggleStatus }) {
       <tbody>
         {properties.map(property => (
           <tr key={property.id}>
-            <td><strong>{property.title}</strong><span>{property.location} · {property.bedrooms}</span></td>
+            <td><strong>{property.title}</strong><span>{property.location} · {property.bhk}</span></td>
             <td>{property.type}</td>
-            <td><span className={`admin-mode ${property.mode === "Rent" ? "rent" : ""}`}>{property.mode}</span></td>
-            <td className="admin-price">{priceLabel(property)}{property.mode === "Rent" ? <small> / mo</small> : null}</td>
+            <td><span className={`admin-mode ${property.listing === "Rent" ? "rent" : ""}`}>{property.listing}</span></td>
+            <td className="admin-price">{priceLabel(property)}{property.listing === "Rent" ? <small> / mo</small> : null}</td>
             <td><span className={`admin-record-status ${property.status === "Live" ? "live" : "archived"}`}>{property.status}</span></td>
             <td><button className="admin-row-action" type="button" onClick={() => onToggleStatus(property.id)}>{property.status === "Live" ? "Archive" : "Restore"}</button></td>
           </tr>
@@ -44,17 +45,17 @@ function PropertyTable({ properties, onToggleStatus }) {
   </div>;
 }
 
-function EnquiryTable({ enquiries, onToggleStatus }) {
+function EnquiryTable({ enquiries, onSetStatus }) {
   if (!enquiries.length) return <div className="admin-empty">No enquiries yet.</div>;
   return <div className="admin-table-scroll">
     <table className="admin-table admin-lead-table">
       <thead><tr><th>Contact</th><th>Interest</th><th>Property</th><th>Received</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>{enquiries.map(enquiry => (
         <tr key={enquiry.id}>
-          <td><strong>{enquiry.name}</strong><span>{enquiry.message}</span></td>
-          <td>{enquiry.interest}</td><td>{enquiry.property}</td><td>{formatDate(enquiry.receivedAt)}</td>
+          <td><strong>{enquiry.name}</strong><span>{enquiry.phone} · {enquiry.email}<br />{enquiry.message}</span></td>
+          <td>{enquiry.source}</td><td>{enquiry.property_title || "General enquiry"}</td><td>{formatDate(enquiry.created_at)}</td>
           <td><span className={`admin-record-status ${enquiry.status === "New" ? "pending" : "reviewed"}`}>{enquiry.status}</span></td>
-          <td><button className="admin-row-action" type="button" onClick={() => onToggleStatus(enquiry.id)}>{enquiry.status === "New" ? "Mark reviewed" : "Mark new"}</button></td>
+          <td><button className="admin-row-action" type="button" onClick={() => onSetStatus(enquiry.id, enquiry.status === "New" ? "Contacted" : enquiry.status === "Contacted" ? "Closed" : "New")}>{enquiry.status === "New" ? "Mark contacted" : enquiry.status === "Contacted" ? "Close" : "Reopen"}</button></td>
         </tr>
       ))}</tbody>
     </table>
@@ -68,12 +69,13 @@ function OwnerTable({ owners, onSetStatus }) {
       <thead><tr><th>Owner</th><th>Property</th><th>Location</th><th>Expected price</th><th>Submitted</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>{owners.map(owner => (
         <tr key={owner.id}>
-          <td><strong>{owner.name}</strong></td><td>{owner.property}</td><td>{owner.location}</td><td className="admin-price">{owner.expectedPrice}</td>
-          <td>{formatDate(owner.submittedAt)}</td><td><span className={`admin-record-status ${owner.status.toLowerCase()}`}>{owner.status}</span></td>
-          <td>{owner.status === "Pending" ? <div className="admin-row-actions">
+          <td><strong>{owner.owner_name}</strong><span>{owner.phone} · {owner.email}</span></td><td>{owner.type}</td><td>{owner.location}</td><td className="admin-price">{formatPrice(Number(owner.expected_price))}</td>
+          <td>{formatDate(owner.created_at)}</td><td><span className={`admin-record-status ${owner.status.toLowerCase()}`}>{owner.status}</span></td>
+          <td>{owner.status === "New" || owner.status === "Contacted" ? <div className="admin-row-actions">
+            {owner.status === "New" && <button className="admin-row-action" type="button" onClick={() => onSetStatus(owner.id, "Contacted")}>Contact</button>}
             <button className="admin-row-action" type="button" onClick={() => onSetStatus(owner.id, "Approved")}>Approve</button>
-            <button className="admin-row-action reject" type="button" onClick={() => onSetStatus(owner.id, "Declined")}>Decline</button>
-          </div> : <button className="admin-row-action" type="button" onClick={() => onSetStatus(owner.id, "Pending")}>Reopen</button>}</td>
+            <button className="admin-row-action reject" type="button" onClick={() => onSetStatus(owner.id, "Rejected")}>Reject</button>
+          </div> : <button className="admin-row-action" type="button" onClick={() => onSetStatus(owner.id, "New")}>Reopen</button>}</td>
         </tr>
       ))}</tbody>
     </table>
@@ -83,6 +85,7 @@ function OwnerTable({ owners, onSetStatus }) {
 function AddPropertyDialog({ onClose, onSave }) {
   const [error, setError] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+  const [listing, setListing] = useState("Buy");
 
   async function submit(event) {
     event.preventDefault();
@@ -94,9 +97,13 @@ function AddPropertyDialog({ onClose, onSave }) {
         title: String(formData.get("title")).trim(),
         location: String(formData.get("location")).trim(),
         type: String(formData.get("type")),
-        bedrooms: String(formData.get("bedrooms")),
-        mode: String(formData.get("mode")),
-        price: Number(formData.get("price"))
+        bhk: String(formData.get("bhk")),
+        listing: String(formData.get("listing")),
+        price: Number(formData.get("price")),
+        area_sqft: Number(formData.get("area_sqft")),
+        image_url: String(formData.get("image_url")).trim(),
+        description: String(formData.get("description")).trim(),
+        status: "Live"
       });
       onClose();
     } catch (saveError) {
@@ -111,18 +118,21 @@ function AddPropertyDialog({ onClose, onSave }) {
       <button className="admin-modal-close" type="button" aria-label="Close dialog" onClick={onClose}>×</button>
       <p className="admin-eyebrow">LIVE LISTING</p>
       <h2 id="admin-modal-title">Add a property</h2>
-      <p className="admin-modal-copy">The listing will be added to the local demo workspace.</p>
+      <p className="admin-modal-copy">The listing will be added to the live website.</p>
       <form className="admin-property-form" onSubmit={submit}>
         <label>Property name<input name="title" required maxLength="100" placeholder="e.g. Cedar Grove Homes" /></label>
         <label>Location<input name="location" required maxLength="80" placeholder="e.g. Kondapur" /></label>
         <div className="admin-form-row">
           <label>Type<select name="type"><option>Apartment</option><option>Villa</option><option>Plot</option><option>Commercial</option></select></label>
-          <label>Bedrooms<select name="bedrooms"><option>2 BHK</option><option>3 BHK</option><option>4 BHK</option><option>5 BHK</option><option>Studio</option></select></label>
+          <label>Bedrooms<select name="bhk"><option>2 BHK</option><option>3 BHK</option><option>4 BHK</option><option>5 BHK</option><option>Studio</option></select></label>
         </div>
         <div className="admin-form-row">
-          <label>Listing<select name="mode"><option value="Buy">For sale</option><option value="Rent">For rent</option></select></label>
-          <label>Price (₹)<input name="price" type="number" min="100000" max="1000000000000" step="100000" required placeholder="e.g. 12000000" /></label>
+          <label>Listing<select name="listing" value={listing} onChange={event => setListing(event.target.value)}><option value="Buy">For sale</option><option value="Rent">For rent</option></select></label>
+          <label>Price (₹)<input name="price" type="number" min={listing === "Rent" ? 1 : 100000} max="1000000000000" step={listing === "Rent" ? 1000 : 100000} required placeholder={listing === "Rent" ? "e.g. 38000" : "e.g. 12000000"} /></label>
         </div>
+        <label>Area (sq ft)<input name="area_sqft" type="number" min="1" required /></label>
+        <label>Image URL<input name="image_url" type="url" placeholder="https://..." /></label>
+        <label>Description<textarea name="description" rows="3" /></label>
         {error && <p className="admin-form-error" role="alert">{error}</p>}
         <button className="admin-save-button" type="submit" disabled={isSaving}>{isSaving ? "Saving..." : "Add property"} <span>→</span></button>
       </form>
@@ -134,22 +144,19 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
   const navigate = useNavigate();
   const API_BASE = import.meta.env.VITE_API_BASE;
   const [section, setSection] = useState("overview");
-  const [workspace, setWorkspace] = useState({
-    properties: [
-      { id: "skyline", title: "Skyline Residences", location: "Kokapet", type: "Apartment", bedrooms: "3 BHK", mode: "Buy", price: 14500000, priceLabel: "₹1.45 Cr", status: "Live" },
-      { id: "olive", title: "Olive Park Living", location: "Kondapur", type: "Apartment", bedrooms: "2 BHK", mode: "Rent", price: 38000, priceLabel: "₹38,000", status: "Live" }
-    ],
-    enquiries: [
-      { id: "eq-1", name: "Rohan Mehta", interest: "Buying a property", property: "Skyline Residences", message: "Interested in a 3 BHK viewing.", receivedAt: "2026-12-20", status: "New" }
-    ],
-    owners: []
-  });
+  const [properties, setProperties] = useState([]);
+  const [enquiries, setEnquiries] = useState([]);
+  const [owners, setOwners] = useState([]);
+  const [propertiesLoading, setPropertiesLoading] = useState(true);
+  const [enquiriesLoading, setEnquiriesLoading] = useState(true);
+  const [ownersLoading, setOwnersLoading] = useState(true);
+  const [propertiesError, setPropertiesError] = useState("");
+  const [enquiriesError, setEnquiriesError] = useState("");
+  const [ownersError, setOwnersError] = useState("");
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [showAddProperty, setShowAddProperty] = useState(false);
-  const [storageReady, setStorageReady] = useState(true);
-  const [storageMessage, setStorageMessage] = useState("");
   const [notice, setNotice] = useState("");
   const [marketArea, setMarketArea] = useState("Kokapet");
   const [marketPrice, setMarketPrice] = useState("");
@@ -199,7 +206,65 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
     }
   }
 
+  async function adminRequest(path, options = {}) {
+    if (!API_BASE) throw new Error("Server not reachable. Please try again.");
+    let response;
+    try {
+      response = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("authToken")}`,
+          ...options.headers
+        }
+      });
+    } catch (error) {
+      if (error instanceof TypeError) throw new Error("Server not reachable. Please try again.");
+      throw error;
+    }
+
+    const data = await response.json().catch(() => null);
+    if (response.status === 401) {
+      handleSessionError(401);
+      throw new Error("Session expired, please login again");
+    }
+    if (!response.ok) {
+      if (response.status >= 500) throw new Error("Server not reachable. Please try again.");
+      throw new Error(data?.message || data?.detail || "Server not reachable. Please try again.");
+    }
+    return data;
+  }
+
+  async function loadAdminRecords(path, setRecords, setLoading, setError) {
+    setLoading(true);
+    setError("");
+    try {
+      const records = await adminRequest(path);
+      setRecords(records);
+    } catch (error) {
+      setRecords([]);
+      setError(error?.message || "Server not reachable. Please try again.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  function loadProperties() {
+    return loadAdminRecords("/api/admin/properties", setProperties, setPropertiesLoading, setPropertiesError);
+  }
+
+  function loadEnquiries() {
+    return loadAdminRecords("/api/admin/enquiries", setEnquiries, setEnquiriesLoading, setEnquiriesError);
+  }
+
+  function loadOwners() {
+    return loadAdminRecords("/api/admin/owner-submissions", setOwners, setOwnersLoading, setOwnersError);
+  }
+
   useEffect(() => {
+    loadProperties();
+    loadEnquiries();
+    loadOwners();
     loadMarketFeed();
     loadForecastConfig();
   }, []);
@@ -238,16 +303,15 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
     }
   }
 
-  const properties = workspace.properties;
   const activeProperties = properties.filter(property => property.status === "Live");
-  const newEnquiries = workspace.enquiries.filter(enquiry => enquiry.status === "New");
-  const pendingOwners = workspace.owners.filter(owner => owner.status === "Pending");
+  const newEnquiries = enquiries.filter(enquiry => enquiry.status === "New");
+  const pendingOwners = owners.filter(owner => owner.status === "New" || owner.status === "Contacted");
   const visibleProperties = useMemo(() => {
     const query = search.trim().toLowerCase();
     return properties.filter(property => {
-      const matchesMode = mode === "all" || property.mode === mode;
+      const matchesMode = mode === "all" || property.listing === mode;
       const matchesStatus = statusFilter === "all" || property.status === statusFilter;
-      const matchesSearch = !query || [property.title, property.location, property.type, property.bedrooms]
+      const matchesSearch = !query || [property.title, property.location, property.type, property.bhk]
         .some(value => String(value || "").toLowerCase().includes(query));
       return matchesMode && matchesStatus && matchesSearch;
     });
@@ -255,26 +319,52 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
 
   const title = navigation.find(item => item.id === section)?.label || "Overview";
 
-  async function updateRecord(collection, id, updates) {
-    setStorageMessage("");
-    setWorkspace(current => ({
-      ...current,
-      [collection]: current[collection].map(record => record.id === id ? { ...record, ...updates } : record)
-    }));
-    setNotice("Changes saved for this session.");
+  async function addProperty(property) {
+    await adminRequest("/api/admin/properties", {
+      method: "POST",
+      body: JSON.stringify(property)
+    });
+    await loadProperties();
+    setNotice("Property added to live listings.");
     window.setTimeout(() => setNotice(""), 2600);
   }
 
-  async function addProperty(property) {
-    const result = {
-      ...property,
-      id: `property-${Date.now()}`,
-      status: "Live",
-      priceLabel: property.mode === "Rent" ? `₹${property.price.toLocaleString("en-IN")}` : `₹${(property.price / 10000000).toFixed(2)} Cr`
-    };
-    setWorkspace(current => ({ ...current, properties: [result, ...current.properties] }));
-    setNotice("Property added for this session.");
-    window.setTimeout(() => setNotice(""), 2600);
+  async function updatePropertyStatus(id, status) {
+    try {
+      await adminRequest(`/api/admin/properties/${encodeURIComponent(id)}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status })
+      });
+      await loadProperties();
+      setNotice("Property status updated.");
+      window.setTimeout(() => setNotice(""), 2600);
+    } catch (error) {
+      setPropertiesError(error?.message || "Server not reachable. Please try again.");
+    }
+  }
+
+  async function updateEnquiryStatus(id, status) {
+    try {
+      await adminRequest(`/api/admin/enquiries/${encodeURIComponent(id)}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status })
+      });
+      await loadEnquiries();
+    } catch (error) {
+      setEnquiriesError(error?.message || "Server not reachable. Please try again.");
+    }
+  }
+
+  async function updateOwnerStatus(id, status) {
+    try {
+      await adminRequest(`/api/admin/owner-submissions/${encodeURIComponent(id)}/status`, {
+        method: "PATCH",
+        body: JSON.stringify({ status })
+      });
+      await loadOwners();
+    } catch (error) {
+      setOwnersError(error?.message || "Server not reachable. Please try again.");
+    }
   }
 
   return <div className="admin-shell">
@@ -289,15 +379,15 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
           <button key={item.id} className={section === item.id ? "active" : ""} type="button" onClick={() => setSection(item.id)} aria-current={section === item.id ? "page" : undefined}>
             <span className="admin-nav-icon" aria-hidden="true">{item.icon}</span>
             {item.label}
-            {item.id === "properties" && <span className="admin-nav-count">{activeProperties.length}</span>}
-            {item.id === "enquiries" && <span className="admin-nav-count">{newEnquiries.length}</span>}
-            {item.id === "owners" && <span className="admin-nav-count">{pendingOwners.length}</span>}
+            {item.id === "properties" && <span className="admin-nav-count">{properties.length}</span>}
+            {item.id === "enquiries" && <span className="admin-nav-count">{enquiries.length}</span>}
+            {item.id === "owners" && <span className="admin-nav-count">{owners.length}</span>}
           </button>
         ))}
       </nav>
       <div className="admin-sidebar-bottom">
         <div className="admin-profile-mark">E</div>
-        <div><strong>Elevate Realty</strong><span>Local demo workspace</span></div>
+        <div><strong>Elevate Realty</strong><span>Live workspace</span></div>
       </div>
     </aside>
 
@@ -311,8 +401,7 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
       </header>
 
       <div className="admin-content">
-        <div className="admin-demo-banner"><span>LOCAL WORKSPACE</span> Property and customer data for this browser session.</div>
-        {storageMessage && <div className="admin-alert" role="alert"><span>!</span><p>{storageMessage}</p></div>}
+        <div className="admin-demo-banner"><span>LIVE WORKSPACE</span> Property and customer data from backend database.</div>
         {notice && <div className="admin-toast" role="status">{notice}</div>}
 
         <section className="admin-page-heading">
@@ -331,8 +420,8 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
         {section === "overview" && <>
           <section className="admin-stats" aria-label="Business overview">
             <article className="admin-stat-card"><span className="admin-stat-icon">▧</span><p>ACTIVE PROPERTIES</p><strong>{activeProperties.length}</strong><small>Live listings</small></article>
-            <article className="admin-stat-card"><span className="admin-stat-icon">⌂</span><p>FOR SALE</p><strong>{activeProperties.filter(property => property.mode === "Buy").length}</strong><small>Active buy listings</small></article>
-            <article className="admin-stat-card"><span className="admin-stat-icon">⌑</span><p>FOR RENT</p><strong>{activeProperties.filter(property => property.mode === "Rent").length}</strong><small>Active rental listings</small></article>
+            <article className="admin-stat-card"><span className="admin-stat-icon">⌂</span><p>FOR SALE</p><strong>{activeProperties.filter(property => property.listing === "Buy").length}</strong><small>Active buy listings</small></article>
+            <article className="admin-stat-card"><span className="admin-stat-icon">⌑</span><p>FOR RENT</p><strong>{activeProperties.filter(property => property.listing === "Rent").length}</strong><small>Active rental listings</small></article>
             <article className="admin-stat-card"><span className="admin-stat-icon">✉</span><p>NEW ENQUIRIES</p><strong>{newEnquiries.length}</strong><small>{pendingOwners.length} owner submissions awaiting review</small></article>
           </section>
 
@@ -342,15 +431,15 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
                 <div><p className="admin-eyebrow">PROPERTY MANAGEMENT</p><h2>Recent inventory</h2></div>
                 <button className="admin-text-button" type="button" onClick={() => setSection("properties")}>View all <span>→</span></button>
               </div>
-              <PropertyTable properties={activeProperties.slice(0, 5)} onToggleStatus={id => updateRecord("properties", id, { status: "Archived" })} />
+              {propertiesLoading ? <div className="admin-empty">Loading properties...</div> : propertiesError ? <div className="admin-form-error" role="alert">{propertiesError}</div> : <PropertyTable properties={activeProperties.slice(0, 5)} onToggleStatus={id => updatePropertyStatus(id, "Archived")} />}
             </div>
             <aside className="admin-panel admin-health-panel">
               <p className="admin-eyebrow">WORKSPACE STATUS</p>
-              <h2>Database connected</h2>
-              <div className="admin-connection"><i /> Local demo workspace</div>
-              <p className="admin-health-copy">Listings, enquiries, and owner submissions are stored locally for this session.</p>
+              <h2>Live database workspace</h2>
+              <div className="admin-connection"><i /> Backend database</div>
+              <p className="admin-health-copy">Listings, enquiries, and owner submissions are managed in the backend database.</p>
               <div className="admin-health-divider" />
-              <div className="admin-updated"><span>DATA MODE</span><strong>Local</strong></div>
+              <div className="admin-updated"><span>DATA MODE</span><strong>Live</strong></div>
               <Link className="admin-public-link" to="/properties">Open public listings <span>↗</span></Link>
             </aside>
           </section>
@@ -366,29 +455,26 @@ export default function AdminDashboard({ onLogout, onSwitchWorkspace, currentRol
                 <option value="all">All listings</option><option value="Buy">For sale</option><option value="Rent">For rent</option>
               </select>
               <select value={statusFilter} onChange={event => setStatusFilter(event.target.value)} aria-label="Filter by property status">
-                <option value="all">All statuses</option><option value="Live">Live</option><option value="Archived">Archived</option>
+                <option value="all">All statuses</option><option value="Live">Live</option><option value="Draft">Draft</option><option value="Archived">Archived</option>
               </select>
             </div>
           </div>
-          <PropertyTable properties={visibleProperties} onToggleStatus={id => {
+          {propertiesLoading ? <div className="admin-empty">Loading properties...</div> : propertiesError ? <div className="admin-form-error" role="alert">{propertiesError}</div> : <PropertyTable properties={visibleProperties} onToggleStatus={id => {
             const property = properties.find(item => item.id === id);
-            updateRecord("properties", id, { status: property.status === "Live" ? "Archived" : "Live" });
-          }} />
-          <p className="admin-table-footnote">Status changes apply to the local demo listings.</p>
+            updatePropertyStatus(id, property.status === "Live" ? "Archived" : "Live");
+          }} />}
+          <p className="admin-table-footnote">Status changes apply to the live website listings.</p>
         </section>}
 
         {section === "enquiries" && <section className="admin-panel admin-records-panel">
           <div className="admin-panel-heading"><div><p className="admin-eyebrow">CUSTOMER INBOX</p><h2>Buyer enquiries <span>{newEnquiries.length} new</span></h2></div></div>
-          <EnquiryTable enquiries={workspace.enquiries} onToggleStatus={id => {
-            const enquiry = workspace.enquiries.find(item => item.id === id);
-            updateRecord("enquiries", id, { status: enquiry.status === "New" ? "Reviewed" : "New" });
-          }} />
+          {enquiriesLoading ? <div className="admin-empty">Loading enquiries...</div> : enquiriesError ? <div className="admin-form-error" role="alert">{enquiriesError}</div> : <EnquiryTable enquiries={enquiries} onSetStatus={updateEnquiryStatus} />}
           <p className="admin-table-footnote">Customer messages are visible only to authorized staff.</p>
         </section>}
 
         {section === "owners" && <section className="admin-panel admin-records-panel">
           <div className="admin-panel-heading"><div><p className="admin-eyebrow">OWNER SUBMISSIONS</p><h2>Owner listings <span>{pendingOwners.length} pending</span></h2></div></div>
-          <OwnerTable owners={workspace.owners} onSetStatus={(id, status) => updateRecord("owners", id, { status })} />
+          {ownersLoading ? <div className="admin-empty">Loading owner submissions...</div> : ownersError ? <div className="admin-form-error" role="alert">{ownersError}</div> : <OwnerTable owners={owners} onSetStatus={updateOwnerStatus} />}
           <p className="admin-table-footnote">Approvals change submission status; they do not publish a property automatically.</p>
         </section>}
 

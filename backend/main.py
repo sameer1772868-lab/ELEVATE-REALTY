@@ -2,7 +2,7 @@ import logging
 import os
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from bson import ObjectId
 from bson.errors import InvalidId
@@ -120,6 +120,39 @@ async def startup():
         except PyMongoError:
             logger.exception("Unable to create MongoDB index on %s", collection)
 
+    if await database["properties"].count_documents({}) == 0:
+        now = datetime.now(timezone.utc)
+        await database["properties"].insert_many([
+            {
+                "title": "Skyline Residences",
+                "location": "Kokapet",
+                "type": "Apartment",
+                "bhk": "3 BHK",
+                "listing": "Buy",
+                "price": 14500000,
+                "area_sqft": 1850,
+                "image_url": "",
+                "description": "",
+                "status": "Live",
+                "created_at": now,
+                "updated_at": now,
+            },
+            {
+                "title": "Olive Park Living",
+                "location": "Kondapur",
+                "type": "Apartment",
+                "bhk": "2 BHK",
+                "listing": "Rent",
+                "price": 38000,
+                "area_sqft": 1180,
+                "image_url": "",
+                "description": "",
+                "status": "Live",
+                "created_at": now,
+                "updated_at": now,
+            },
+        ])
+
 
 @app.on_event("shutdown")
 async def shutdown():
@@ -154,7 +187,7 @@ async def get_current_user(authorization: Optional[str] = Header(default=None)):
         payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
         user_id = payload.get("sub")
         role = payload.get("role")
-        if not user_id or role not in {"admin", "sales", "organization"}:
+        if not user_id or not isinstance(role, str) or not role:
             raise HTTPException(status_code=401, detail="Session expired, please login again")
         return {"id": user_id, "role": role}
     except JWTError as error:
@@ -165,6 +198,54 @@ def require_admin(user=Depends(get_current_user)):
     if user["role"] != "admin":
         raise HTTPException(status_code=403, detail="Session expired, please login again")
     return user
+
+
+def require_property_staff(user=Depends(get_current_user)):
+    if user["role"] not in {"admin", "sales", "organization", "organisation"}:
+        raise HTTPException(status_code=403, detail="Not authorized")
+    return user
+
+
+def serialize_document(document):
+    result = {key: value for key, value in document.items() if key != "_id"}
+    result["id"] = str(document["_id"])
+    for key in ("created_at", "updated_at"):
+        if isinstance(result.get(key), datetime):
+            result[key] = result[key].isoformat()
+    return result
+
+
+def format_indian_number(value: float) -> str:
+    integer = str(int(round(value)))
+    if len(integer) <= 3:
+        return integer
+    groups = [integer[-3:]]
+    remaining = integer[:-3]
+    while remaining:
+        groups.insert(0, remaining[-2:])
+        remaining = remaining[:-2]
+    return ",".join(groups)
+
+
+def serialize_property(document):
+    result = serialize_document(document)
+    price = float(document["price"])
+    if document["listing"] == "Buy":
+        result["price_label"] = (
+            f"₹{price / 10000000:.2f} Cr"
+            if price >= 10000000
+            else f"₹{price / 100000:.1f} L"
+        )
+    else:
+        result["price_label"] = f"₹{format_indian_number(price)}"
+    return result
+
+
+def object_id_or_404(document_id: str):
+    try:
+        return ObjectId(document_id)
+    except InvalidId as error:
+        raise HTTPException(status_code=404, detail="Record not found") from error
 
 
 class CalculationRequest(BaseModel):
@@ -201,6 +282,52 @@ class AdminUserRequest(BaseModel):
 class AdminForecastRequest(BaseModel):
     area: str = Field(min_length=1)
     growth_percent: float
+
+
+class PropertyRequest(BaseModel):
+    title: str = Field(min_length=1)
+    location: str = Field(min_length=1)
+    type: str = Field(min_length=1)
+    bhk: str = Field(min_length=1)
+    listing: Literal["Buy", "Rent"]
+    price: float = Field(gt=0)
+    area_sqft: float = Field(gt=0)
+    image_url: str = ""
+    description: str = ""
+    status: Literal["Live", "Archived", "Draft"] = "Live"
+
+
+class PropertyStatusRequest(BaseModel):
+    status: Literal["Live", "Archived", "Draft"]
+
+
+class EnquiryRequest(BaseModel):
+    name: str = Field(min_length=1)
+    phone: str = Field(min_length=1)
+    email: str = Field(min_length=1)
+    property_id: Optional[str] = None
+    property_title: Optional[str] = None
+    message: str = ""
+    source: str = Field(min_length=1)
+
+
+class EnquiryStatusRequest(BaseModel):
+    status: Literal["New", "Contacted", "Closed"]
+
+
+class OwnerSubmissionRequest(BaseModel):
+    owner_name: str = Field(min_length=1)
+    phone: str = Field(min_length=1)
+    email: str = Field(min_length=1)
+    location: str = Field(min_length=1)
+    type: str = Field(min_length=1)
+    area_sqft: float = Field(gt=0)
+    expected_price: float = Field(gt=0)
+    message: str = ""
+
+
+class OwnerSubmissionStatusRequest(BaseModel):
+    status: Literal["New", "Contacted", "Approved", "Rejected"]
 
 
 LOCATION_GROWTH = {
@@ -287,6 +414,168 @@ async def get_me(user=Depends(get_current_user)):
         "email": user_document["email"],
         "role": user_document["role"],
     }
+
+
+@app.get("/api/properties")
+async def get_properties(
+    listing: Optional[Literal["Buy", "Rent"]] = Query(default=None),
+    status: Literal["Live"] = Query(default="Live"),
+    location: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None),
+):
+    require_mongodb()
+    filters = {"status": status}
+    if listing:
+        filters["listing"] = listing
+    if location and location.strip():
+        filters["location"] = {"$regex": re.escape(location.strip()), "$options": "i"}
+    if search and search.strip():
+        term = {"$regex": re.escape(search.strip()), "$options": "i"}
+        filters["$or"] = [
+            {"title": term},
+            {"location": term},
+            {"type": term},
+            {"bhk": term},
+        ]
+    records = await database["properties"].find(filters).sort("created_at", -1).to_list(length=None)
+    return [serialize_property(record) for record in records]
+
+
+@app.get("/api/admin/properties")
+async def get_admin_properties(user=Depends(require_property_staff)):
+    require_mongodb()
+    records = await database["properties"].find().sort("created_at", -1).to_list(length=None)
+    return [serialize_property(record) for record in records]
+
+
+@app.post("/api/admin/properties")
+async def create_property(request: PropertyRequest, user=Depends(require_property_staff)):
+    require_mongodb()
+    now = datetime.now(timezone.utc)
+    document = request.dict()
+    document["created_at"] = now
+    document["updated_at"] = now
+    result = await database["properties"].insert_one(document)
+    document["_id"] = result.inserted_id
+    return serialize_property(document)
+
+
+@app.put("/api/admin/properties/{property_id}")
+async def update_property(
+    property_id: str,
+    request: PropertyRequest,
+    user=Depends(require_property_staff),
+):
+    require_mongodb()
+    document_id = object_id_or_404(property_id)
+    document = request.dict()
+    document["updated_at"] = datetime.now(timezone.utc)
+    result = await database["properties"].find_one_and_update(
+        {"_id": document_id},
+        {"$set": document},
+        return_document=True,
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Property not found")
+    return serialize_property(result)
+
+
+@app.patch("/api/admin/properties/{property_id}/status")
+async def update_property_status(
+    property_id: str,
+    request: PropertyStatusRequest,
+    user=Depends(require_property_staff),
+):
+    require_mongodb()
+    document_id = object_id_or_404(property_id)
+    result = await database["properties"].find_one_and_update(
+        {"_id": document_id},
+        {"$set": {"status": request.status, "updated_at": datetime.now(timezone.utc)}},
+        return_document=True,
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Property not found")
+    return serialize_property(result)
+
+
+@app.delete("/api/admin/properties/{property_id}")
+async def delete_property(property_id: str, user=Depends(require_admin)):
+    require_mongodb()
+    document_id = object_id_or_404(property_id)
+    result = await database["properties"].delete_one({"_id": document_id})
+    if not result.deleted_count:
+        raise HTTPException(status_code=404, detail="Property not found")
+    return {"id": property_id, "message": "Property deleted"}
+
+
+@app.post("/api/enquiries")
+async def create_enquiry(request: EnquiryRequest):
+    require_mongodb()
+    document = request.dict()
+    document.update(status="New", created_at=datetime.now(timezone.utc))
+    result = await database["enquiries"].insert_one(document)
+    document["_id"] = result.inserted_id
+    return serialize_document(document)
+
+
+@app.get("/api/admin/enquiries")
+async def get_admin_enquiries(user=Depends(require_property_staff)):
+    require_mongodb()
+    records = await database["enquiries"].find().sort("created_at", -1).to_list(length=None)
+    return [serialize_document(record) for record in records]
+
+
+@app.patch("/api/admin/enquiries/{enquiry_id}/status")
+async def update_enquiry_status(
+    enquiry_id: str,
+    request: EnquiryStatusRequest,
+    user=Depends(require_property_staff),
+):
+    require_mongodb()
+    document_id = object_id_or_404(enquiry_id)
+    result = await database["enquiries"].find_one_and_update(
+        {"_id": document_id},
+        {"$set": {"status": request.status}},
+        return_document=True,
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Enquiry not found")
+    return serialize_document(result)
+
+
+@app.post("/api/owner-submissions")
+async def create_owner_submission(request: OwnerSubmissionRequest):
+    require_mongodb()
+    document = request.dict()
+    document.update(status="New", created_at=datetime.now(timezone.utc))
+    result = await database["owner_submissions"].insert_one(document)
+    document["_id"] = result.inserted_id
+    return serialize_document(document)
+
+
+@app.get("/api/admin/owner-submissions")
+async def get_admin_owner_submissions(user=Depends(require_property_staff)):
+    require_mongodb()
+    records = await database["owner_submissions"].find().sort("created_at", -1).to_list(length=None)
+    return [serialize_document(record) for record in records]
+
+
+@app.patch("/api/admin/owner-submissions/{submission_id}/status")
+async def update_owner_submission_status(
+    submission_id: str,
+    request: OwnerSubmissionStatusRequest,
+    user=Depends(require_property_staff),
+):
+    require_mongodb()
+    document_id = object_id_or_404(submission_id)
+    result = await database["owner_submissions"].find_one_and_update(
+        {"_id": document_id},
+        {"$set": {"status": request.status}},
+        return_document=True,
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Owner submission not found")
+    return serialize_document(result)
 
 
 @app.post("/api/calculate")

@@ -7,12 +7,21 @@ export default function ContactForm({ onSubmit }) {
   async function submit(event) {
     event.preventDefault();
     const form = event.currentTarget;
+    const formData = new FormData(form);
     setStatus("");
     setIsSubmitting(true);
     try {
+      await onSubmit({
+        name: String(formData.get("name")).trim(),
+        phone: String(formData.get("phone")).trim(),
+        email: String(formData.get("email")).trim(),
+        property_id: null,
+        property_title: null,
+        message: `${formData.get("interest")}: ${formData.get("message") || ""}`,
+        source: "contact_form"
+      });
       form.reset();
       setStatus("Enquiry submitted successfully.");
-      onSubmit();
     } catch (error) {
       setStatus(`Unable to submit your enquiry: ${error.message}`);
     } finally {

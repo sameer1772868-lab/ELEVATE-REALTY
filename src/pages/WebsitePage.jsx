@@ -8,27 +8,10 @@ import PropertyGrid from "../components/property/PropertyGrid.jsx";
 import { contactPhone, contactPhoneDisplay, contactWebsite, propertySlides, whatsappUrl } from "../utils/constants.js";
 import { formatPrice, formatRupeeAmount } from "../utils/format.js";
 import { calculateProperty, getGrowthForecast } from "../services/calculationService.js";
+import { propertyService } from "../services/propertyService.js";
 import SellPage from "./SellPage.jsx";
 
 const DashboardPortal = lazy(() => import("./DashboardPortal.jsx"));
-
-const buyProperties = [
-  { id: "skyline", location: "Kokapet", type: "Apartment", bedrooms: "3 BHK", title: "Skyline Residences", price: "₹1.45 Cr", value: 1.45, image: "photo-one", photos: "01 / 08", area: "1,850", possession: "Dec 2027", rera: "RERA details on request" },
-  { id: "courtyard", location: "Narsingi", type: "Villa", bedrooms: "4 BHK", title: "The Courtyard Villas", price: "₹2.80 Cr", value: 2.8, image: "photo-two", photos: "01 / 12", area: "3,200", possession: "Jun 2028", rera: "RERA details on request" },
-  { id: "palm-grove", location: "Tellapur", type: "Villa", bedrooms: "4 BHK", title: "Palm Grove Villas", price: "₹2.25 Cr", value: 2.25, image: "photo-four", photos: "01 / 10", area: "2,850", possession: "Ready to move", rera: "RERA details on request" },
-  { id: "urban-square", location: "Hitec City", type: "Apartment", bedrooms: "3 BHK", title: "Urban Square", price: "₹1.82 Cr", value: 1.82, image: "photo-seven", photos: "01 / 09", area: "2,050", possession: "Mar 2027", rera: "RERA details on request" },
-  { id: "greenwood", location: "Gachibowli", type: "Villa", bedrooms: "5 BHK", title: "Greenwood Estate", price: "₹3.40 Cr", value: 3.4, image: "photo-eight", photos: "01 / 11", area: "4,100", possession: "Sep 2028", rera: "RERA details on request" },
-  { id: "maple", location: "Kondapur", type: "Apartment", bedrooms: "2 BHK", title: "Maple Residency", price: "₹98 L", value: 0.98, image: "photo-three", photos: "01 / 07", area: "1,320", possession: "Ready to move", rera: "RERA details on request" }
-].map(property => ({ ...property, mode: "Buy", listingType: "buy" }));
-
-const rentProperties = [
-  { id: "olive", location: "Kondapur", type: "Apartment", bedrooms: "2 BHK", title: "Olive Park Living", price: "₹38,000", image: "photo-five", photos: "01 / 06", area: "1,180", possession: "Immediate", rera: "RERA details on request" },
-  { id: "horizon", location: "Hitec City", type: "Apartment", bedrooms: "3 BHK", title: "Horizon Heights", price: "₹52,000", image: "photo-six", photos: "01 / 10", area: "1,620", possession: "Immediate", rera: "RERA details on request" },
-  { id: "lakeview", location: "Financial District", type: "Apartment", bedrooms: "3 BHK", title: "Lakeview Residences", price: "₹68,000", image: "photo-nine", photos: "01 / 08", area: "1,940", possession: "Immediate", rera: "RERA details on request" },
-  { id: "garden-villa", location: "Gachibowli", type: "Villa", bedrooms: "4 BHK", title: "The Garden Villa", price: "₹95,000", image: "photo-ten", photos: "01 / 14", area: "3,400", possession: "Immediate", rera: "RERA details on request" }
-].map(property => ({ ...property, mode: "Rent", listingType: "rent" }));
-
-const allProperties = [...buyProperties, ...rentProperties];
 const heroSlides = [
   "https://images.unsplash.com/photo-1600607687939-ce8a6c25118c?auto=format&fit=crop&w=2000&q=85",
   "https://images.unsplash.com/photo-1600585154340-be6161a56a0c?auto=format&fit=crop&w=2000&q=85",
@@ -48,10 +31,17 @@ function navigateToSection(sectionId, navigate) {
 }
 
 function mapApiProperty(property) {
+  const listing = property.listing;
+  const price = Number(property.price);
   return {
     ...property,
-    price: property.priceLabel || `₹${property.price}`,
-    value: property.mode === "Buy" ? Number(property.price) / 10000000 : undefined
+    mode: listing,
+    listingType: listing.toLowerCase(),
+    bedrooms: property.bhk,
+    price: property.price_label || (listing === "Buy" ? formatPrice(price) : formatRupeeAmount(price)),
+    value: listing === "Buy" ? price / 10000000 : undefined,
+    area: property.area_sqft ? Number(property.area_sqft).toLocaleString("en-IN") : "",
+    image: "photo-one"
   };
 }
 
@@ -118,11 +108,11 @@ function Assistant() {
   </div>;
 }
 
-function PropertyDetailPage({ property, onProperty, savedProperties, onSave }) {
+function PropertyDetailPage({ property, allProperties, propertiesLoading, propertiesError, onProperty, savedProperties, onSave }) {
   const [visitStatus, setVisitStatus] = useState("");
   const [visitFallback, setVisitFallback] = useState("");
   const [enquiryStatus, setEnquiryStatus] = useState("");
-  const [enquiryFallback, setEnquiryFallback] = useState("");
+  const [isEnquirySubmitting, setIsEnquirySubmitting] = useState(false);
   const [localForecastYears, setLocalForecastYears] = useState(5);
   const [localForecast, setLocalForecast] = useState(null);
   const [localForecastLoading, setLocalForecastLoading] = useState(false);
@@ -146,8 +136,8 @@ function PropertyDetailPage({ property, onProperty, savedProperties, onSave }) {
 
   if (!property) {
     return <section className="section property-not-found">
-      <p className="eyebrow">PROPERTY NOT FOUND</p>
-      <h1>This listing is unavailable.</h1>
+      <p className="eyebrow">{propertiesLoading ? "LOADING PROPERTY" : "PROPERTY NOT FOUND"}</p>
+      <h1>{propertiesLoading ? "Loading property..." : propertiesError || "This listing is unavailable."}</h1>
       <Link className="btn btn-dark" to="/properties">Browse properties <span>↗</span></Link>
     </section>;
   }
@@ -185,19 +175,28 @@ function PropertyDetailPage({ property, onProperty, savedProperties, onSave }) {
     }
   }
 
-  function sendPropertyEnquiry(event) {
+  async function sendPropertyEnquiry(event) {
     event.preventDefault();
-    const formData = new FormData(event.currentTarget);
-    const message = `Hello Elevate Realty, I am enquiring about ${property.title} in ${property.location}. Name: ${formData.get("name")}. Phone: +91 ${formData.get("phone")}. Message: ${formData.get("message") || "Please contact me with more details."}`;
-    const requestUrl = `https://wa.me/${contactPhone}?text=${encodeURIComponent(message)}`;
-    const enquiryWindow = window.open(requestUrl, "_blank");
-    if (enquiryWindow) {
-      enquiryWindow.opener = null;
-      setEnquiryFallback("");
-      setEnquiryStatus("Your enquiry is ready in WhatsApp. Send the message to complete it.");
-    } else {
-      setEnquiryFallback(requestUrl);
-      setEnquiryStatus("Your browser blocked the new tab. Use the link below to continue.");
+    const form = event.currentTarget;
+    const formData = new FormData(form);
+    setEnquiryStatus("");
+    setIsEnquirySubmitting(true);
+    try {
+      await propertyService.submitEnquiry({
+        name: String(formData.get("name")).trim(),
+        phone: String(formData.get("phone")).trim(),
+        email: String(formData.get("email")).trim(),
+        property_id: property.id,
+        property_title: property.title,
+        message: String(formData.get("message") || ""),
+        source: "property_details"
+      });
+      form.reset();
+      setEnquiryStatus("Enquiry submitted successfully.");
+    } catch (error) {
+      setEnquiryStatus(error?.message || "Server not reachable. Please try again.");
+    } finally {
+      setIsEnquirySubmitting(false);
     }
   }
 
@@ -211,7 +210,7 @@ function PropertyDetailPage({ property, onProperty, savedProperties, onSave }) {
         <button className={`property-detail-save${savedProperties.has(property.id) ? " saved" : ""}`} type="button" onClick={() => onSave(property.id)}>{savedProperties.has(property.id) ? "♥ Saved" : "♡ Save property"}</button>
       </div>
       <div className="property-detail-gallery">
-        {photos.map((image, index) => <div key={`${property.id}-${image}`} className={`property-gallery-image ${propertySlides.includes(image) ? image : "photo-one"}${index === 0 ? " primary" : ""}`} role="img" aria-label={`${property.title} photo ${index + 1}`} />)}
+        {photos.map((image, index) => <div key={`${property.id}-${image}`} className={`property-gallery-image ${propertySlides.includes(image) ? image : "photo-one"}${index === 0 ? " primary" : ""}`} style={index === 0 && property.image_url ? { backgroundImage: `url(${JSON.stringify(property.image_url)})` } : undefined} role="img" aria-label={`${property.title} photo ${index + 1}`} />)}
       </div>
       <div className="property-detail-columns">
         <article className="property-detail-main">
@@ -281,16 +280,16 @@ function PropertyDetailPage({ property, onProperty, savedProperties, onSave }) {
           </section>
           <section className="property-detail-enquiry" id="property-enquiry" aria-labelledby="property-enquiry-title">
             <h2 id="property-enquiry-title">Enquire about this property</h2>
-            <p>Send your details and question to our advisor through WhatsApp.</p>
+            <p>Send your details and question to our advisor.</p>
             <form className="property-enquiry-form" onSubmit={sendPropertyEnquiry}>
               <label>Your name<input name="name" autoComplete="name" required /></label>
               <label>Phone number<input name="phone" type="tel" inputMode="numeric" pattern="[0-9]{10}" minLength="10" maxLength="10" autoComplete="tel-national" placeholder="10-digit number" required /></label>
+              <label>Email address<input name="email" type="email" autoComplete="email" required /></label>
               <label className="property-enquiry-message">Your question<textarea name="message" rows="3" placeholder="Ask about availability, floor plans, amenities, or anything else." /></label>
-              <button type="submit">Continue to WhatsApp ↗</button>
+              <button type="submit" disabled={isEnquirySubmitting}>{isEnquirySubmitting ? "Submitting..." : "Submit enquiry"}</button>
               {enquiryStatus && <p className="property-enquiry-status" role="status">{enquiryStatus}</p>}
-              {enquiryFallback && <a className="visit-fallback-link" href={enquiryFallback} target="_blank" rel="noreferrer">Continue in WhatsApp ↗</a>}
             </form>
-            <small className="property-enquiry-note">Your message is only sent after you review and send it in WhatsApp.</small>
+            <small className="property-enquiry-note">Your details will be shared with an Elevate Realty advisor.</small>
           </section>
         </article>
         <aside className="property-contact-card">
@@ -328,7 +327,7 @@ function PropertyDetailPage({ property, onProperty, savedProperties, onSave }) {
   </>;
 }
 
-function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
+function HomePage({ onEnquiry, onProperty, savedProperties, onSave, properties, propertiesLoading, propertiesError }) {
   const navigate = useNavigate();
   const [searchMode, setSearchMode] = useState("Buy");
   const [location, setLocation] = useState("all");
@@ -336,8 +335,6 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
   const [budget, setBudget] = useState("all");
   const [filterMessage, setFilterMessage] = useState("");
   const [submittedFilters, setSubmittedFilters] = useState(null);
-  const [buyListings, setBuyListings] = useState(buyProperties);
-  const [listingNotice, setListingNotice] = useState("");
   const [investmentAmount, setInvestmentAmount] = useState(10000000);
   const [investmentLocation, setInvestmentLocation] = useState("Kokapet");
   const [forecastYears, setForecastYears] = useState(5);
@@ -350,7 +347,7 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
   const [investmentType, setInvestmentType] = useState("Apartment");
   const [heroIndex, setHeroIndex] = useState(0);
   const storyVideoRef = useRef(null);
-  const featured = buyListings;
+  const featured = properties.filter(property => property.mode === "Buy");
   const shownFeatured = submittedFilters
     ? featured.filter(property =>
       (submittedFilters.location === "all" || property.location === submittedFilters.location) &&
@@ -509,8 +506,12 @@ function HomePage({ onEnquiry, onProperty, savedProperties, onSave }) {
 
     <section className="section properties-section" id="buy">
       <div className="section-heading"><div><p className="eyebrow">A PLACE TO CALL YOURS</p><h2>Featured <em>properties</em></h2></div><Link className="text-link" to="/properties">View all properties <span>↗</span></Link></div>
-      <PropertyGrid properties={shownFeatured} onDetails={onProperty} savedProperties={savedProperties} onSave={onSave} />
-      <p className={`filter-message${listingNotice ? " error" : ""}`} aria-live="polite">{filterMessage || listingNotice}</p>
+      {propertiesLoading
+        ? <p className="filter-message">Loading properties...</p>
+        : propertiesError
+          ? <p className="filter-message error" role="alert">{propertiesError}</p>
+          : <PropertyGrid properties={shownFeatured} onDetails={onProperty} savedProperties={savedProperties} onSave={onSave} />}
+      {!propertiesLoading && !propertiesError && <p className="filter-message" aria-live="polite">{filterMessage || `${shownFeatured.length} featured properties shown.`}</p>}
     </section>
 
     <section className="video-banner"><img className="video-banner-image" src="/but-not-fit-words.webp" alt="See it before you visit — Every home has a story" /><video className="story-video" id="story-video" ref={storyVideoRef} loop muted preload="metadata" playsInline><source src="/final-video.mp4?v=story-20261222" type="video/mp4" />Your browser does not support embedded videos.</video></section>
@@ -634,9 +635,9 @@ function SearchHero({ page }) {
   return <section className="rent-hero"><p className="eyebrow light">{isRent ? "FIND YOUR NEXT HOME" : "CURATED HOMES ACROSS HYDERABAD"}</p><h1>{isRent ? <>Homes available<br /><em>for rent.</em></> : <>Explore all<br /><em>properties.</em></>}</h1></section>;
 }
 
-function ListingsPage({ page, onProperty, savedProperties, onSave }) {
+function ListingsPage({ page, properties, propertiesLoading, propertiesError, onProperty, savedProperties, onSave }) {
   const isRent = page === "rent";
-  const baseInventory = (isRent ? rentProperties : buyProperties).filter(property => property.listingType === (isRent ? "rent" : "buy"));
+  const baseInventory = properties.filter(property => property.listingType === (isRent ? "rent" : "buy"));
   const [locationFilter, setLocationFilter] = useState("all");
   const [propertyTypeFilter, setPropertyTypeFilter] = useState("all");
   const [budgetFilter, setBudgetFilter] = useState("all");
@@ -669,8 +670,12 @@ function ListingsPage({ page, onProperty, savedProperties, onSave }) {
           <label className="rent-location-filter">BUDGET<select value={budgetFilter} onChange={event => setBudgetFilter(event.target.value)}><option value="all">{isRent ? "All monthly budgets" : "All sale budgets"}</option>{isRent ? <><option value="under50">Under ₹50K</option><option value="50to100">₹50K–₹1L</option><option value="above100">Above ₹1L</option></> : <><option value="under1">Under ₹1 Cr</option><option value="1to2">₹1–2 Cr</option><option value="above2">Above ₹2 Cr</option></>}</select></label>
         </div>
       </div>
-      <PropertyGrid properties={visible} onDetails={onProperty} savedProperties={savedProperties} onSave={onSave} showAll showSpecs={false} />
-      <p className="filter-message" aria-live="polite">{visible.length ? `${visible.length} ${isRent ? "rental " : ""}properties shown.` : "No properties found"}</p>
+      {propertiesLoading
+        ? <p className="filter-message">Loading properties...</p>
+        : propertiesError
+          ? <p className="filter-message error" role="alert">{propertiesError}</p>
+          : <PropertyGrid properties={visible} onDetails={onProperty} savedProperties={savedProperties} onSave={onSave} showAll showSpecs={false} />}
+      {!propertiesLoading && !propertiesError && <p className="filter-message" aria-live="polite">{visible.length ? `${visible.length} ${isRent ? "rental " : ""}properties shown.` : "No properties found"}</p>}
     </section>
   </>;
 }
@@ -688,10 +693,39 @@ export default function App({ page: routePage, propertyId: routePropertyId }) {
   const detectedPage = pathname === "/sales" || pathname.endsWith("/sales.html") ? "sales" : pathname === "/organization" || pathname === "/organisation" || pathname.endsWith("/organization.html") ? "organization" : pathname === "/admin" || pathname.endsWith("/admin.html") ? "admin" : pathname.endsWith("/rent.html") ? "rent" : pathname.endsWith("/properties.html") ? "properties" : pathname.endsWith("/property.html") ? "property" : pathname.endsWith("/sell.html") ? "sell" : "home";
   const page = routePage || detectedPage;
   const propertyId = routePropertyId || new URLSearchParams(window.location.search).get("id");
-  const currentProperty = page === "property" ? allProperties.find(property => property.id === propertyId) : null;
   const [savedProperties, setSavedProperties] = useState(new Set());
+  const [properties, setProperties] = useState([]);
+  const [propertiesLoading, setPropertiesLoading] = useState(true);
+  const [propertiesError, setPropertiesError] = useState("");
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
+  const currentProperty = page === "property" ? properties.find(property => property.id === propertyId) : null;
+
+  useEffect(() => {
+    if (!["home", "properties", "rent", "property"].includes(page)) return;
+    let isCurrentRequest = true;
+    const filters = {};
+    if (page === "properties") filters.listing = "Buy";
+    if (page === "rent") filters.listing = "Rent";
+    filters.status = "Live";
+    setProperties([]);
+    setPropertiesLoading(true);
+    setPropertiesError("");
+    propertyService.getProperties(filters)
+      .then(records => {
+        if (isCurrentRequest) setProperties(records.map(mapApiProperty));
+      })
+      .catch(error => {
+        if (isCurrentRequest) setPropertiesError(error?.message || "Server not reachable. Please try again.");
+      })
+      .finally(() => {
+        if (isCurrentRequest) setPropertiesLoading(false);
+      });
+    return () => {
+      isCurrentRequest = false;
+    };
+  }, [page]);
+
   useEffect(() => {
     document.title = page === "property" ? `${currentProperty?.title || "Property details"} | Elevate Realty` : page === "sales" ? "Sales Dashboard | Elevate Realty" : page === "organization" ? "Organization Dashboard | Elevate Realty" : page === "admin" ? "Admin Dashboard | Elevate Realty" : page === "rent" ? "Rent Properties | Elevate Realty" : page === "properties" ? "All Properties | Elevate Realty" : page === "sell" ? "Sell Your Property | Elevate Realty" : "Elevate Realty | Find a place to belong";
     return () => window.clearTimeout(toastTimer.current);
@@ -733,7 +767,8 @@ export default function App({ page: routePage, propertyId: routePropertyId }) {
       return next;
     });
   }
-  function showEnquiry() {
+  async function showEnquiry(enquiry) {
+    await propertyService.submitEnquiry(enquiry);
     setToast("Enquiry submitted successfully");
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(""), 4000);
@@ -757,10 +792,10 @@ export default function App({ page: routePage, propertyId: routePropertyId }) {
       {page === "sell"
         ? <SellPage />
         : page === "property"
-        ? <PropertyDetailPage property={currentProperty} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} />
+        ? <PropertyDetailPage property={currentProperty} allProperties={properties} propertiesLoading={propertiesLoading} propertiesError={propertiesError} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} />
         : page === "home"
-          ? <HomePage onEnquiry={showEnquiry} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} />
-          : <ListingsPage page={page} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} />}
+          ? <HomePage onEnquiry={showEnquiry} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} properties={properties} propertiesLoading={propertiesLoading} propertiesError={propertiesError} />
+          : <ListingsPage page={page} properties={properties} propertiesLoading={propertiesLoading} propertiesError={propertiesError} onProperty={openProperty} savedProperties={savedProperties} onSave={toggleSaved} />}
     </main>
     <Footer page={page} />
     {page === "home" && <EnquiryToast message={toast} />}

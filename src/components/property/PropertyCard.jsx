@@ -46,7 +46,7 @@ export default function PropertyCard({ property, onDetails, saved, onSave }) {
       }
     }}
   >
-    <div className={`property-photo ${propertySlides[photoIndex]}`} onMouseEnter={startPhotoSlides} onMouseLeave={stopPhotoSlides}>
+    <div className={`property-photo ${propertySlides[photoIndex]}`} style={property.image_url ? { backgroundImage: `url(${JSON.stringify(property.image_url)})` } : undefined} onMouseEnter={startPhotoSlides} onMouseLeave={stopPhotoSlides}>
       <Link className="property-photo-link" to={`/property/${encodeURIComponent(property.id)}`} aria-label={`View details for ${property.title}`} />
       <span className="verified">✓ VERIFIED</span>
       <button className={`save-btn${saved ? " saved" : ""}`} type="button" aria-label={saved ? "Remove saved property" : "Save property"} onClick={event => { event.stopPropagation(); onSave(property.id); }}>{saved ? "♥" : "♡"}</button>

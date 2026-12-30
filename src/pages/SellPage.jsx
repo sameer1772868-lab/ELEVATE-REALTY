@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { propertyTypes, sellLocations } from "../data/sell.js";
 import { getPropertyValuation } from "../services/calculationService.js";
+import { propertyService } from "../services/propertyService.js";
 import { formatRupeeAmount } from "../utils/format.js";
 
 export default function SellPage() {
@@ -9,7 +10,6 @@ export default function SellPage() {
   const [isCalculating, setIsCalculating] = useState(false);
   const [calculationError, setCalculationError] = useState("");
   const calculationRequestId = useRef(0);
-  const [listings, setListings] = useState([]);
   const [sellStatus, setSellStatus] = useState("");
   const [isSubmittingListing, setIsSubmittingListing] = useState(false);
   const [photoHint, setPhotoHint] = useState("Up to 8 images.");
@@ -68,14 +68,21 @@ export default function SellPage() {
     setIsSubmittingListing(true);
     setSellStatus("");
     try {
-      const ref = `ER-${Date.now().toString().slice(-6)}`;
-      setListings(previous => [{ ref, name: data.get("name"), location: locationValue, type: typeValue, area, price }, ...previous]);
-      setSellStatus(`Thank you! Your listing (${ref}) is ready for review.`);
+      await propertyService.submitOwnerSubmission({
+        owner_name: String(data.get("name")).trim(),
+        phone: String(data.get("phone")).trim(),
+        email: String(data.get("email")).trim(),
+        location: String(locationValue),
+        type: String(typeValue),
+        area_sqft: area,
+        expected_price: price,
+        message: String(data.get("message") || "")
+      });
+      setSellStatus("Thank you! Your property submission is ready for review.");
       form.reset();
       setValuation({ location: "Kokapet", type: "Apartment", area: 1650, age: "new", propertyPrice: "" });
       setPhotoHint("Up to 8 images.");
       setPhotoError(false);
-      setTimeout(() => document.getElementById("myListings")?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 0);
     } catch (error) {
       setSellStatus(`Unable to submit your listing: ${error.message}`);
     } finally {
@@ -134,6 +141,5 @@ export default function SellPage() {
         </div>
       </section>
     </form>
-    {listings.length > 0 && <div className="my-listings" id="myListings"><p className="eyebrow">YOUR SUBMITTED LISTINGS · THIS SESSION</p><div className="my-listings-grid">{listings.map(listing => <article className="listing-card" key={listing.ref}><span className="listing-tag">PENDING VERIFICATION</span><div className="property-meta"><span>{listing.location} · {listing.type}</span><span>{new Intl.NumberFormat("en-IN").format(listing.area)} SQ FT</span></div><h4>{listing.type} in {listing.location}</h4><p className="listing-sub">Submitted by {listing.name}. An advisor will call to confirm details and documents.</p><div className="property-bottom"><strong>{formatPrice(listing.price)}</strong><button className="listing-withdraw" type="button" onClick={() => setListings(previous => previous.filter(row => row.ref !== listing.ref))}>Withdraw</button></div><p className="listing-ref">REF {listing.ref}</p></article>)}</div></div>}
   </section>;
 }
